@@ -135,29 +135,23 @@ test('voyages, crew, pause and return-to-dock remain playable', async ({ page })
   await page.locator('[data-hire-role="housekeeping"]').click();
   await expect(page.locator('#top-crew-pill')).toContainText('1/2');
   await page.keyboard.press('Escape');
-  // Drydock-only dismissible tracker (#17); hidden while sailing (#15 owns planner route).
-  await expect(page.locator('#voyage-tracker')).toBeVisible();
-  await page.getByRole('button', { name: 'Dismiss voyage tracker' }).click({ position: { x: 4, y: 4 } });
-  await expect(page.locator('#voyage-tracker')).toBeHidden();
+  // Mid-screen route tracker removed; Voyage Planner owns the route graphic.
+  await expect(page.locator('#voyage-tracker')).toHaveCount(0);
   await page.locator('#btn-sail').click();
   await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
-  await expect(page.locator('#voyage-tracker')).toBeHidden();
   await expect(page.locator('#btn-flip-view')).toHaveCount(0);
   await expect(page.locator('#top-passengers')).toContainText('1/');
   await page.keyboard.press('Space');
   await expect(page.locator('#btn-speed-0')).toHaveClass(/active/);
-  await expect(page.locator('#voyage-tracker')).toBeHidden();
   await page.keyboard.press('2');
   await expect(page.locator('#btn-speed-2')).toHaveClass(/active/);
   await page.locator('#btn-return-now').click();
   await expect(page.locator('#top-phase-pill')).not.toHaveClass(/sailing/);
   await expect.poll(async () => (await saved(page))?.sim.staff?.length).toBe(1);
   await page.locator('#btn-return-drydock').click();
-  await expect(page.locator('#voyage-tracker')).toBeVisible();
-  await page.getByRole('button', { name: 'Dismiss voyage tracker' }).click({ position: { x: 28, y: 28 } });
-  await expect(page.locator('#voyage-tracker')).toBeHidden();
+  await expect(page.locator('#voyage-tracker')).toHaveCount(0);
   await page.locator('#btn-sail').click();
-  await expect(page.locator('#voyage-tracker')).toBeHidden();
+  await expect(page.locator('#voyage-tracker')).toHaveCount(0);
 });
 
 test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a single usable canvas', async ({ page }) => {
@@ -454,9 +448,7 @@ test('reference home view overrides the retired flip setting and preserves picki
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await expect(page.locator('#btn-flip-view')).toHaveCount(0);
-  await expect(page.locator('#voyage-tracker')).toBeVisible();
-  await page.locator('#btn-dismiss-voyage-tracker').click();
-  await expect(page.locator('#voyage-tracker')).toBeHidden();
+  await expect(page.locator('#voyage-tracker')).toHaveCount(0);
   await page.mouse.move(800, 500);
   await page.mouse.down({ button: 'middle' });
   await page.mouse.move(880, 500, { steps: 5 });
@@ -523,7 +515,7 @@ test('Pier 9 basin stays dry during refits and restores the ocean for sailing', 
   }).toBe(true);
   await page.locator('#btn-return-now').click();
   await page.locator('#btn-return-drydock').click();
-  await expect(page.locator('#vt-status')).toHaveText('In Drydock at Pier 9');
+  await expect(page.locator('#top-phase-pill')).toHaveClass(/drydock/);
   await expect.poll(isConcrete).toBe(true);
   await expect(page.locator('canvas')).toHaveCount(1);
   // A low, wide camera used to clip away the entire foreground land.

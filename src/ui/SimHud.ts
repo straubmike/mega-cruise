@@ -147,8 +147,6 @@ export class SimHud {
   private lastLeftRailSig = '';
   private lastMinimapSig = '';
   private lastInspectorSig = '';
-  private lastVoyageMapSig = '';
-  private voyageTrackerDismissed = false;
   private lastModalKey = '';
   private lastTopLogId = -1;
   private lastAchievementSeq = 0;
@@ -226,11 +224,6 @@ export class SimHud {
 
   private wireStaticControls(): void {
     const { signal } = this.abort;
-    document.getElementById('btn-dismiss-voyage-tracker')?.addEventListener('click', () => {
-      if (this.lastSnap?.phase !== 'drydock') return;
-      this.voyageTrackerDismissed = true;
-      this.renderVoyageTracker(this.lastSnap);
-    }, { signal });
     const soundButton = document.getElementById('btn-mute');
     if (soundButton) this.renderSoundButton(soundButton, soundFx.isMuted());
     // Top bar management menu buttons
@@ -458,7 +451,6 @@ export class SimHud {
     }
     // After drawers exist: animate vessel on the Voyage Planner map every frame.
     this.updateVoyagePlannerShip(snap);
-    this.renderVoyageTracker(snap);
   }
 
   private renderTopBar(snap: SimSnapshot): void {
@@ -747,90 +739,6 @@ export class SimHud {
       ...ports,
       { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
     ];
-  }
-
-  /**
-   * Drydock-only dismissible voyage tracker from #17.
-   * Hidden while sailing/docked so #15's planner owns the mid-screen route graphic.
-   */
-  private renderVoyageTracker(snap: SimSnapshot): void {
-    const inDrydock = snap.phase === 'drydock';
-    if (!inDrydock) this.voyageTrackerDismissed = false;
-    const tracker = document.getElementById('voyage-tracker');
-    if (tracker) {
-      tracker.hidden = !inDrydock || this.voyageTrackerDismissed;
-      tracker.classList.toggle('is-dismissible', inDrydock);
-    }
-    const dismiss = document.getElementById('btn-dismiss-voyage-tracker');
-    if (dismiss) dismiss.hidden = !inDrydock;
-    if (!inDrydock || tracker?.hidden) return;
-    const destPort = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? snap.selectedRoute[0] ?? '');
-    const destName = destPort?.name ?? 'Bait Bay';
-    const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
-    this.setTextCached('vt-status', 'In Drydock at Pier 9');
-    this.setTextCached('vt-dest', `Route: ${destName} (${lenLabel})`);
-    this.renderVoyageMap(snap);
-  }
-
-  /** Compact route map inside the drydock voyage tracker. */
-  private renderVoyageMap(snap: SimSnapshot): void {
-    const svg = document.getElementById('vt-map');
-    if (!svg) return;
-
-    const mapX = (v: number) => 5 + (v / 100) * 90;
-    const mapY = (v: number) => 3 + (v / 90) * 14;
-    const points = [
-      { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
-      ...snap.selectedRoute
-        .map((id) => getPortById(id))
-        .filter((p): p is NonNullable<typeof p> => Boolean(p))
-        .map((p) => ({ x: p.mapX, y: p.mapY })),
-    ];
-
-    const sig = `${snap.selectedRoute.join(',')}|${snap.stars}|${snap.voyageNumber}|${snap.phase}`;
-    if (sig !== this.lastVoyageMapSig) {
-      this.lastVoyageMapSig = sig;
-      const poly = points.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.y).toFixed(1)}`).join(' ');
-      const portNodes = PORT_CATALOG.map((p) => {
-        const unlocked = snap.stars >= p.minStars && snap.voyageNumber >= p.minVoyages;
-        const stopIdx = snap.selectedRoute.indexOf(p.id);
-        const selected = stopIdx >= 0;
-        const fill = !unlocked ? '#405064' : selected ? '#ffd54f' : '#4fc3f7';
-        const cx = mapX(p.mapX).toFixed(1);
-        const cy = mapY(p.mapY).toFixed(1);
-        return `
-          <g class="vt-map-node ${unlocked ? 'unlocked' : 'locked'} ${selected ? 'selected' : ''}">
-            <circle cx="${cx}" cy="${cy}" r="${selected ? 1.9 : 1.35}" fill="${fill}" stroke="#0b1420" stroke-width="0.45" />
-            ${selected ? `<text x="${cx}" y="${(Number(cy) + 0.6).toFixed(1)}" text-anchor="middle" font-size="1.5" font-weight="700" fill="#0b1420">${stopIdx + 1}</text>` : ''}
-            <text x="${cx}" y="${(Number(cy) - 2.2).toFixed(1)}" text-anchor="middle" font-size="2.2" fill="${unlocked ? '#d7e6f5' : '#667a90'}">${p.name.split(' ')[0]}</text>
-          </g>`;
-      }).join('');
-
-      svg.innerHTML = `
-        <defs>
-          <linearGradient id="vt-ocean" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#0d2136" />
-            <stop offset="100%" stop-color="#071522" />
-          </linearGradient>
-        </defs>
-        <rect width="100" height="20" fill="url(#vt-ocean)" />
-        <path d="M0,16 Q10,11 18,14 T34,12 T50,17 L50,20 L0,20 Z" fill="#14312a" opacity="0.65" />
-        <circle cx="66" cy="7" r="2.6" fill="#1c3b33" opacity="0.6" />
-        <circle cx="84" cy="15" r="1.9" fill="#1c3b33" opacity="0.6" />
-        <polyline points="${poly}" fill="none" stroke="#ffd54f" stroke-width="0.8" stroke-dasharray="1.8 1.4" opacity="0.9" />
-        <circle cx="${mapX(HOME_PORT.mapX).toFixed(1)}" cy="${mapY(HOME_PORT.mapY).toFixed(1)}" r="1.7" fill="#6bcf8e" stroke="#0b1420" stroke-width="0.45" />
-        <text x="${mapX(HOME_PORT.mapX).toFixed(1)}" y="${(mapY(HOME_PORT.mapY) - 2.2).toFixed(1)}" text-anchor="middle" font-size="2.2" fill="#6bcf8e">Home</text>
-        ${portNodes}
-        <g id="vt-ship">
-          <path d="M-2,0.7 L2,0.7 L1.4,2 L-1.4,2 Z" fill="#ffd54f" stroke="#0b1420" stroke-width="0.4" />
-          <path d="M0,0.3 L0,-2.3 L1.4,-0.2 Z" fill="#ffffff" opacity="0.95" />
-        </g>`;
-    }
-
-    const pos = { x: HOME_PORT.mapX, y: HOME_PORT.mapY };
-    document
-      .getElementById('vt-ship')
-      ?.setAttribute('transform', `translate(${mapX(pos.x).toFixed(2)} ${mapY(pos.y).toFixed(2)})`);
   }
 
   /** Live vessel marker inside the Voyage Planner popup (routing lives there only). */

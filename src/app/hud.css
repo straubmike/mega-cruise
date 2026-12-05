@@ -74,7 +74,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 #topbar.underway { gap: 12px; }
 .underway .pax-pill { display: none; }
 
-.left-rail, .minimap-panel, #operations-hud, .voyage-tracker, #bottom-dock, .live-ticker, .floating-drawer {
+.left-rail, .minimap-panel, #operations-hud, #bottom-dock, .live-ticker, .floating-drawer {
   background: linear-gradient(130deg, #062638 0, #00111b 12%, #000c14 65%, #001e2b);
   border: 1px solid #62cfea;
   box-shadow: var(--frame-shadow);
@@ -115,22 +115,6 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 
 #operations-hud { top: var(--hud-top); max-width: calc(100vw - var(--rail-width) - var(--map-width) - 46px); overflow-x: auto; scrollbar-width: thin; }
 .ops-metric { flex: 0 0 auto; }
-.voyage-tracker { top: calc(var(--hud-top) + 64px); width: 529px; min-width: 0; height: auto; padding: 7px 20px 12px; border-radius: 15px; }
-.vt-head { margin-bottom: 6px; font-size: 14px; line-height: 20px; color: #fff; gap: 8px; }
-.voyage-tracker[hidden], .vt-dismiss[hidden] { display: none; }
-.voyage-tracker.is-dismissible .vt-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 14px; align-items: center; }
-.vt-dismiss { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; font-size: 21px; line-height: 1; border-radius: 8px; color: #e4f6ff; border-color: #3a7188; pointer-events: auto; touch-action: manipulation; cursor: pointer; }
-.vt-status { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
-.vt-status .hud-icon { width: 20px; height: 20px; }
-.vt-status #vt-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vt-dest { color: #f1f4fa; font-size: 12px; font-weight: 400; }
-.vt-map-wrap { border-color: #165d7a; }
-.vt-lane { height: 7px; border-color: #165d7a; background: #001824; box-shadow: 0 0 4px #003e61; }
-.vt-intl-zone { left: 23%; width: 60%; border: 0; background: linear-gradient(#f62bff, #c700dd); box-shadow: 0 0 4px #d200ed; }
-.vt-port-dot { width: 12px; height: 12px; background: #00efff; box-shadow: 0 0 3px #00f1ff; }
-.vt-port-dot.end { background: #ffe816; box-shadow: 0 0 3px #ffdc00; }
-.vt-ship-marker { transform: translate(-50%, -65%); }
-.vt-ship-marker .hud-icon { width: 31px; height: 27px; }
 
 .minimap-panel { top: var(--hud-top); right: 5px; width: var(--map-width); padding: 8px 12px 13px; border-radius: 16px; gap: 6px; }
 .minimap-head { font-size: 14px; letter-spacing: .5px; color: #b1eaff; line-height: 20px; }
@@ -172,7 +156,8 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 .settings-options { display: grid; gap: 12px; font-size: 14px; margin-bottom: 16px; }
 .settings-options button { min-width: 70px; }
 .bottom-drawer { bottom: 84px; }
-.active-tool-pill { top: calc(var(--hud-top) + 184px); }
+/* Sit just under ops tips — no mid-screen route strip to clear. */
+.active-tool-pill { top: calc(var(--hud-top) + 64px); }
 
 @media (max-width: 1699px) {
   #topbar.underway { grid-template-columns: minmax(0, 1fr) auto; }
@@ -198,9 +183,6 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .pax-pill { margin-left: 4px; padding-inline: 7px; font-size: 12px; }
   .voyage-cluster { gap: 6px; }
   #btn-sail { font-size: 13px; padding-inline: 9px; }
-  .voyage-tracker { width: min(529px, calc(100vw - 530px)); }
-  .vt-head { font-size: 13px; }
-  .vt-dest { font-size: 12px; }
   .rail-title { font-size: 12px; }
   .rail-block .card-sub { font-size: 13px; line-height: 16px; }
   .minimap-head { font-size: 12px; }
@@ -217,10 +199,6 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .needs-cluster { display: none; }
   .brand { width: 150px; }
   .top-menu-btn { padding-inline: 8px; }
-  .voyage-tracker { width: calc(100vw - 490px); padding-inline: 15px; }
-  .vt-head { font-size: 12px; }
-  .vt-dest { font-size: 11px; }
-  .vt-status { gap: 4px; }
   .rail-block { padding-inline: 7px; }
   .mini-bar-row { font-size: 12px; }
   .mini-act { font-size: 11px; padding-inline: 4px; }
@@ -235,10 +213,6 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   #topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-content: center; gap: 5px; }
   :root { --header-height: 94px; --rail-width: 210px; --map-width: 210px; }
   .voyage-cluster { margin-left: auto; }
-  .voyage-tracker { width: calc(100vw - 452px); }
-  .vt-head { font-size: 12px; flex-wrap: wrap; gap: 2px; margin-bottom: 7px; }
-  .vt-status .hud-icon { width: 14px; height: 14px; }
-  .vt-dest { margin-left: 18px; font-size: 10px; }
   .minimap-head { font-size: 11px; letter-spacing: 0; }
   .overlay-bar { gap: 4px; }
   .mini-act { font-size: 10px; }
@@ -269,10 +243,8 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   #top-btn-voyage { margin-left: auto; }
   .voyage-cluster { gap: 5px; }
   #operations-hud { max-width: calc(100vw - 16px); }
-  .voyage-tracker { width: calc(100vw - 16px); }
-  .vt-head { flex-wrap: nowrap; font-size: 13px; }
-  .vt-dest { font-size: 11px; margin-left: 0; }
-  .left-rail, .minimap-panel, .rail-expand-fab { top: calc(var(--hud-top) + 184px); }
+  /* Ops tips only — route strip removed, so side panels sit just under tips. */
+  .left-rail, .minimap-panel, .rail-expand-fab { top: calc(var(--hud-top) + 64px); }
   .left-rail { left: 5px; bottom: 78px; }
   .rail-head { padding-inline: 8px; font-size: 11px; }
   .left-rail-body { padding: 6px; }
@@ -288,7 +260,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .minimap-head { font-size: 10px; }
   .minimap-hint { min-width: 20px; }
   .mm-legend { font-size: 8px; }
-  .room-inspector { --inspector-top: calc(var(--hud-top) + 433px); width: 180px; }
+  .room-inspector { --inspector-top: calc(var(--hud-top) + 313px); width: 180px; }
   #bottom-dock { left: 50%; padding-inline: 6px; gap: 3px; width: calc(100vw - 12px); max-width: none; justify-content: space-between; }
   .dock-btn { width: 32px; min-width: 32px; padding: 1px; }
   .dock-btn .hud-icon { width: 20px; height: 20px; }
@@ -304,5 +276,5 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 }
 
 @media (prefers-reduced-motion: reduce) {
-  button, .need-fill, .vt-ship-marker, .toast { transition: none; }
+  button, .need-fill, .toast { transition: none; }
 }
