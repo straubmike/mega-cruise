@@ -34,7 +34,7 @@ export class EnvironmentLighting {
     this.fill.intensity = THREE.MathUtils.lerp(0.8, 0.65, this.blend);
     this.sky.color.setRGB(0.69 + (1 - this.blend) * 0.16, 0.81 + (1 - this.blend) * 0.12, 0.96);
     this.sky.groundColor.set(this.blend > 0.5 ? 0x746355 : 0x87968b);
-    const size = Math.max(28, snap.hullWidth + snap.deckCount - 1 + 12, snap.hullHeight + 14);
+    const size = Math.max(28, snap.hullWidth + 12, snap.hullHeight + 14);
     if (size !== this.shadowSize) {
       this.shadowSize = size;
       const camera = this.sun.shadow.camera;

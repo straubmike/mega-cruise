@@ -522,90 +522,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .deck-readout strong { font-size: 0.74rem; color: #fff; }
 .deck-readout span { font-size: 0.66rem; color: var(--muted); }
 
-/* ── LIVE VOYAGE TRACKER (WHERE IS MY BOAT?) ── */
-.voyage-tracker {
-  position: fixed;
-  top: 112px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(440px, calc(100vw - 540px));
-  min-width: 280px;
-  background: rgba(13, 24, 38, 0.88);
-  border: 1px solid #304b69;
-  border-radius: 10px;
-  padding: 6px 12px 9px;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  z-index: 9;
-  pointer-events: none;
-}
-
-.vt-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #e8f3ff;
-  margin-bottom: 6px;
-  gap: 8px;
-}
-.vt-dest { color: var(--muted); font-weight: 600; white-space: nowrap; }
-
-.vt-lane {
-  position: relative;
-  height: 8px;
-  background: #0c1927;
-  border: 1px solid #253d56;
-  border-radius: 99px;
-}
-.vt-intl-zone {
-  position: absolute;
-  left: 22%;
-  width: 56%;
-  top: 0;
-  bottom: 0;
-  background: rgba(171, 71, 188, 0.34);
-  border-left: 1px dashed rgba(230, 138, 224, 0.7);
-  border-right: 1px dashed rgba(230, 138, 224, 0.7);
-}
-.vt-port-dot {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ok);
-}
-.vt-port-dot.start { left: 1px; }
-.vt-port-dot.end { right: 1px; background: var(--gold); }
-
-.vt-ship-marker {
-  position: absolute;
-  top: 50%;
-  transform: translate(-50%, -56%);
-  font-size: 0.95rem;
-  transition: left 0.16s linear;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
-}
-
-.vt-map-wrap {
-  margin-top: 2px;
-  height: 72px;
-  border: 1px solid #233e59;
-  border-radius: 6px;
-  overflow: hidden;
-  background: #071522;
-}
-.vt-map {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.vt-map-node.locked { opacity: 0.55; }
-.vt-map-node.selected circle { filter: drop-shadow(0 0 2px rgba(255, 213, 79, 0.85)); }
-
 /* ── COMPACT LEFT PROGRESSION & SHIP UPGRADE RAIL ── */
 .left-rail {
   position: fixed;
@@ -1797,7 +1713,6 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
   .left-rail { width: 212px; top: 54px; bottom: 68px; }
   .minimap-panel { width: 196px; top: 54px; right: 8px; }
   .room-inspector { width: 196px; top: 274px; right: 8px; }
-  .voyage-tracker { top: 98px; min-width: 220px; }
   #operations-hud { top: 53px; gap: 3px; padding: 3px; }
   .ops-metric { min-width: 104px; padding: 4px 6px; }
   .ops-metric span { font-size: 0.55rem; }
@@ -1861,10 +1776,6 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
   #speed-controls button {
     min-height: 40px;
     padding: 5px 9px;
-  }
-
-  .voyage-tracker {
-    display: none;
   }
 
   #operations-hud {
