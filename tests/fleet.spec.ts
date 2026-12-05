@@ -154,7 +154,8 @@ async function saved(page: Page): Promise<SavedGame> {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), STORAGE_KEY);
 }
 
-async function seedBrowser(page: Page, overrides: Record<string, unknown> = {}): Promise<void> {
+async function seedBrowser(page: Page, overrides: Record<string, unknown> = {},
+  layout: { walls?: SavedWallSegment[]; shipLayouts?: Record<string, unknown> } = {}): Promise<void> {
   const sim = simulation({ rooms: [{ ...structuredClone(cabin), cleanliness: 100 }],
     staff: [{ ...structuredClone(crew), activeRoomId: null }], ...overrides }).exportSaveData();
   const initial = { sim,
@@ -162,6 +163,7 @@ async function seedBrowser(page: Page, overrides: Record<string, unknown> = {}):
     doors: [{ x: 3, y: 2, z: 0, edge: 1 }],
     stairs: Number(sim.deckCount) > 1 ? [{ x: 3, y: 4, z: 0, graphic: 'column' }, { x: 3, y: 4, z: 1, graphic: 'column' }] : [],
     bowGlazingVersion: 1,
+    ...layout,
   };
   await page.addInitScript(({ key, data }) => {
     if (!sessionStorage.getItem('fleet-test-seeded')) {
@@ -183,8 +185,9 @@ async function seedBrowser(page: Page, overrides: Record<string, unknown> = {}):
   }, { key: STORAGE_KEY, data: initial });
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  await expect(shipButton(page, 'ship-1')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(async () => Boolean((await saved(page)).shipLayouts?.['ship-1'])).toBe(true);
+  const activeShipId = String(sim.activeShipId ?? 'ship-1');
+  await expect(shipButton(page, activeShipId)).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => Boolean((await saved(page)).shipLayouts?.[activeShipId])).toBe(true);
 }
 
 async function projectActiveCell(page: Page, x: number, y: number) {
@@ -211,6 +214,8 @@ test('buying, building and selecting ships moves the camera and preserves layout
   await expect(page.locator('#fleet-selector')).toContainText('Berth 3 empty');
   await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-2');
   const purchase = await saved(page);
+  expect(purchase.walls.filter((wall) => wall.z === 1)).toEqual([]);
+  expect(purchase.walls.filter((wall) => wall.z === 0 && wall.bowWindow)).toHaveLength(8);
   expect(purchase.sim.funds).toBe(188_000);
   expect(purchase.sim.rooms).toEqual([]);
   expect(purchase.sim.inactiveShips[0].rooms).toEqual(original.sim.rooms);
@@ -223,6 +228,11 @@ test('buying, building and selecting ships moves the camera and preserves layout
   expect(Math.abs(secondCamera[2] - firstCamera[2])).toBeGreaterThan(20);
   // Close the drawer, then construct on the boat in the second berth using actual world projection.
   await page.keyboard.press('Escape');
+  await page.locator('[data-mm-deck="1"]').click();
+  expect(await page.evaluate(() => (window as ProbedWindow).__fleetProbe!.scene
+    .getObjectByName('ship-renderer')!.getObjectByName('deck-walls-1')!.children.length)).toBe(0);
+  await page.screenshot({ path: 'test-results/open-top-deck.png' });
+  await page.locator('[data-mm-deck="0"]').click();
   await page.locator('[data-bottom-menu="cabins"]').click();
   await page.locator('[data-build-room="bunk"]').click();
   const start = await projectActiveCell(page, 0, 1), end = await projectActiveCell(page, 1, 2);
@@ -322,4 +332,28 @@ test('Starter Boats remain purchasable while owned and have separate icon select
   await expect(shipButton(page, 'ship-1')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#top-btn-shipyard').click();
   await expect(starter).toBeEnabled();
+});
+
+test('saved fleet boats remove factory top fronts while preserving lower glazing and player glass', async ({ page }) => {
+  const sim = simulation({ vesselClassId: 'party_ferry', hullWidth: 12, hullHeight: 8, deckCount: 2 });
+  sim.purchaseVessel('party_ferry');
+  const lower = Array.from({ length: 8 }, (_, y) => ({
+    x: 12, y, z: 0, edge: 1 as const, style: 'slanted_tinted_glass' as const, bowWindow: true,
+  }));
+  const playerGlass = { x: 11, y: 0, z: 1, edge: 1 as const, style: 'tinted_glass' as const };
+  const legacyWalls = [...lower, playerGlass, ...Array.from({ length: 7 }, (_, i) => ({
+    x: 11, y: i + 1, z: 1, edge: 1 as const, style: 'tinted_glass' as const, bowWindow: true,
+  }))];
+  await seedBrowser(page, sim.exportSaveData(), { walls: legacyWalls,
+    shipLayouts: { 'ship-1': { walls: legacyWalls, doors: [], stairs: [], activeDeck: 0 } },
+  });
+  const cleaned = await saved(page);
+  expect(cleaned.walls).toEqual([...lower, playerGlass]);
+  expect((cleaned.shipLayouts['ship-1'] as { walls: SavedWallSegment[] }).walls).toEqual([...lower, playerGlass]);
+  await shipButton(page, 'ship-1').click();
+  await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-1');
+  expect((await saved(page)).walls).toEqual([...lower, playerGlass]);
+  await page.reload();
+  await expect(shipButton(page, 'ship-1')).toHaveAttribute('aria-pressed', 'true');
+  expect((await saved(page)).walls).toEqual([...lower, playerGlass]);
 });

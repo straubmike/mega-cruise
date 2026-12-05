@@ -154,6 +154,7 @@ export class DeckManager {
   }
 
   private addBowWindows(z: number): void {
+    if (this.decks.length > 1 && z === this.decks.length - 1) return;
     for (let y = 0; y < this.getHeight(); y++) {
       const x = this.getWidth(z) - 1;
       if (!this.hasBarrier(x, y, 1, z)) this.walls[z].set(this.wallKey(x, y, 1), { style: this.defaultBowStyle(z), bowWindow: true });
@@ -172,7 +173,8 @@ export class DeckManager {
     this.footprint = { width, height };
     this.refreshBowWindows();
     for (let z = 0; z < this.decks.length; z++) {
-      if (this.getWallSegments(z).some((panel) => panel.bowWindow)) {
+      if (!(this.decks.length > 1 && z === this.decks.length - 1) &&
+        this.getWallSegments(z).some((panel) => panel.bowWindow)) {
         for (let y = previousHeight; y < height; y++) this.addWall(this.getWidth(z) - 1, y, 1, z, this.defaultBowStyle(z), true);
       }
       this.trimDeckToFootprint(z);
@@ -811,6 +813,9 @@ export class DeckManager {
     }
     this.activeDeck = 0;
     for (const w of walls) {
+      // Remove the old factory front from uppermost decks, preserving authored panels and lower glazing.
+      if (deckCount > 1 && w.z === deckCount - 1 && w.bowWindow && w.style === 'tinted_glass' &&
+        w.edge === 1 && w.x === this.getWidth(w.z) - 1) continue;
       if (w.z >= 0 && w.z < deckCount && w.x >= 0 && w.x < this.getWidth(w.z) && w.y >= 0 && w.y < height) {
         const style = isGlassWall(w.style) ? w.style : 'solid';
         this.addWall(w.x, w.y, w.edge, w.z, style, w.bowWindow);
@@ -835,7 +840,7 @@ export class DeckManager {
       }
     }
     if (initializeBowGlazing) {
-      for (let z = 0; z < deckCount; z++) {
+      for (let z = 0; z < (deckCount > 1 ? deckCount - 1 : 1); z++) {
         for (const panel of this.walls[z].values()) if (panel.bowWindow) panel.style = this.defaultBowStyle(z);
         this.addBowWindows(z);
       }

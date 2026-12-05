@@ -52,6 +52,43 @@ test('added decks stay empty and preserve existing bow glazing choices and delet
   }
 });
 
+test('commissioned and refitted multi-deck ships leave the top deck open', () => {
+  for (const vessel of Object.values(VESSEL_CLASSES)) {
+    const deck = new DeckManager(vessel.baseWidth, vessel.baseHeight, vessel.baseDecks);
+    for (const reset of [false, true]) {
+      if (reset) deck.clearAllWallsAndDoors(true);
+      for (let z = 0; z < vessel.baseDecks; z++) {
+        const top = vessel.baseDecks > 1 && z === vessel.baseDecks - 1;
+        expect(deck.getWallSegments(z)).toHaveLength(top ? 0 : vessel.baseHeight);
+        if (top) expect(deck.hasWall(vessel.baseWidth - 1, 0, 1, z)).toBe(false);
+      }
+    }
+  }
+});
+
+test('saved top decks lose only their tagged default flat front and retain player glass', () => {
+  const walls = [
+    { x: 12, y: 0, z: 0, edge: 1 as const, style: 'slanted_tinted_glass' as const, bowWindow: true },
+    { x: 11, y: 0, z: 1, edge: 1 as const, style: 'tinted_glass' as const, bowWindow: true },
+    { x: 11, y: 1, z: 1, edge: 1 as const, style: 'tinted_glass' as const },
+    { x: 11, y: 2, z: 1, edge: 1 as const, style: 'glass' as const },
+    { x: 11, y: 3, z: 1, edge: 1 as const, style: 'slanted_tinted_glass' as const, bowWindow: true },
+    { x: 3, y: 3, z: 1, edge: 0 as const },
+  ];
+  for (const initializeDefaults of [false, true]) {
+    const deck = new DeckManager(1, 1, 1);
+    deck.importAllWalls(12, 8, 2, walls, [], [], initializeDefaults);
+    expect(deck.getWallSegments(1)).toEqual(walls.filter((wall) => wall.z === 1 && wall.y !== 0)
+      .map(({ z: _z, ...wall }) => { void _z; return wall; }));
+    expect(deck.getWallStyle(12, 0, 1, 0)).toBe('slanted_tinted_glass');
+    deck.resizeFootprint(14, 9);
+    expect(deck.getWallSegments(1).some((wall) => wall.bowWindow && wall.style === 'tinted_glass')).toBe(false);
+    const restored = new DeckManager(1, 1, 1);
+    restored.importAllWalls(14, 9, 2, deck.exportAllWalls());
+    expect(restored.exportAllWalls()).toEqual(deck.exportAllWalls());
+  }
+});
+
 test('updated bow defaults preserve player walls and saved window deletions', () => {
   const legacy = new DeckManager(1, 1, 1);
   legacy.importAllWalls(10, 6, 1, [{ x: 9, y: 0, edge: 1, z: 0 }], [], [], true);
@@ -400,6 +437,27 @@ test('upper decks slide forward to meet lower slanted window tops without changi
       assets.clear(pane);
     }
   } finally { panels.dispose(); assets.dispose(); }
+});
+
+test('rounded upper front corners retain every usable front corner tile', () => {
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  try {
+    for (const vessel of Object.values(VESSEL_CLASSES)) {
+      const width = vessel.baseWidth, height = vessel.baseHeight;
+      const geometry = new THREE.ShapeGeometry(shipOutline(width, height, false), 64);
+      const mesh = new THREE.Mesh(geometry, material);
+      const contains = (x: number, y: number) => new THREE.Raycaster(
+        new THREE.Vector3(x, y, 1), new THREE.Vector3(0, 0, -1), 0, 2).intersectObject(mesh).length > 0;
+      try {
+        // Only the overhanging outer tips are rounded away; front construction tiles remain complete.
+        expect(contains(width - 0.51, 0.71)).toBe(false);
+        expect(contains(width - 0.51, -(height - 0.29))).toBe(false);
+        for (let y = 0; y < height; y++) {
+          for (const edge of [-0.4999, 0.4999]) expect(contains(width - 0.5001, -y + edge)).toBe(true);
+        }
+      } finally { geometry.dispose(); }
+    }
+  } finally { material.dispose(); }
 });
 
 test('slanted window end pieces replace the side rail along their full inward return', () => {

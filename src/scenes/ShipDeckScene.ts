@@ -548,7 +548,10 @@ export class ShipDeckScene {
       }
       const deck = new DeckManager(ship.hullWidth, ship.hullHeight, ship.deckCount);
       const saved = this.shipLayouts.get(ship.id);
-      if (saved) deck.importAllWalls(ship.hullWidth, ship.hullHeight, ship.deckCount, saved.walls, saved.doors, saved.stairs);
+      if (saved) {
+        deck.importAllWalls(ship.hullWidth, ship.hullHeight, ship.deckCount, saved.walls, saved.doors, saved.stairs);
+        saved.walls = deck.exportAllWalls();
+      }
       deck.setActiveDeck(ship.deckCount - 1);
       const position = layout.ships.find((entry) => entry.id === ship.id)!;
       renderer.root.position.set(position.x, 0, position.z);
