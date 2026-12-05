@@ -54,6 +54,10 @@ export class ShipRenderer {
     this.floors.name = 'ship-floors';
     this.rooms.name = 'ship-rooms';
     this.walls.name = 'ship-walls';
+    // Furnishings and editor overlays are hidden beneath the deck from a water reflection.
+    for (const group of [this.rooms, this.labels, this.overlays, this.preview, this.selection, this.gangway]) {
+      group.userData.oceanCapture = false;
+    }
     this.root.add(this.hull, this.floors, this.rooms, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway);
     scene.add(this.root);
   }

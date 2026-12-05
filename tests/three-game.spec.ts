@@ -379,7 +379,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
   const before = await inspect();
   expect(before.rooms.length).toBeGreaterThan(0);
   expect(before.lowerWalls).toHaveLength(1);
-  expect(before.bridge?.y).toBeCloseTo(deckElevation(0));
+  expect(before.bridge?.y).toBeCloseTo(deckElevation(1));
   for (const count of [2, 3]) {
     await page.locator('#top-btn-shipyard').click();
     await page.locator('[data-stamp-deck]').click();
@@ -391,7 +391,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
     }, { z: count - 1, elevation: deckElevation(count - 1) });
     const after = await inspect();
     expect(after.bridge?.x).toBeCloseTo(deckOffsetX(count - 1) - 1.05);
-    expect(after.bridge?.y).toBeCloseTo(deckElevation(count - 1));
+    expect(after.bridge?.y).toBeCloseTo(deckElevation(count));
     expect(after.projection).toEqual(before.projection);
     expect(after.rooms).toEqual(before.rooms);
     expect(after.lowerWalls).toEqual(before.lowerWalls);
@@ -426,7 +426,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
   await page.screenshot({ path: 'test-results/lower-deck-without-bridge.png' });
   await page.keyboard.press('e');
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 3/3');
-  expect((await inspect()).bridge?.y).toBeCloseTo(deckElevation(2));
+  expect((await inspect()).bridge?.y).toBeCloseTo(deckElevation(3));
   const frontRailAt = async (z: number, side = false) => {
     const data = await page.evaluate(() => {
       const ship = (window as ProbedWindow).__shipProbe!.scene.getObjectByName('ship-renderer')!;

@@ -523,7 +523,7 @@ test('boarding ramps meet the quay and deck at full tile width with continuous h
   } finally { assets.dispose(); }
 });
 
-test('stern bridge sits only on the top deck and never extends through the lower decks', () => {
+test('stern bridge stays one level above the top deck with its support confined to that deck', () => {
   const assets = new ThreeAssets();
   const deck = new DeckManager(10, 6, 1);
   try {
@@ -534,10 +534,13 @@ test('stern bridge sits only on the top deck and never extends through the lower
       const cabin = new THREE.Box3().setFromObject(bridge.getObjectByName('stern-bridge-cabin')!);
       const bounds = new THREE.Box3().setFromObject(bridge);
       const topDeck = count - 1;
-      expect(cabin.min.y).toBeCloseTo(deckElevation(topDeck));
+      const support = new THREE.Box3().setFromObject(bridge.getObjectByName('stern-bridge-support')!);
+      expect(cabin.min.y).toBeCloseTo(deckElevation(count));
+      expect(cabin.min.y - deckElevation(topDeck)).toBeCloseTo(DECK_HEIGHT);
       expect(bridge.position.x).toBeCloseTo(deckOffsetX(topDeck) - 1.05);
-      expect(bridge.getObjectByName('stern-bridge-support')).toBeUndefined();
-      expect(bounds.min.y).toBeGreaterThan(deckElevation(topDeck) - DECK_PLATE_THICKNESS);
+      expect(support.min.y).toBeCloseTo(deckElevation(topDeck));
+      expect(support.max.y).toBeCloseTo(cabin.min.y);
+      expect(bounds.min.y).toBeCloseTo(deckElevation(topDeck));
       expect(cabin.max.x).toBeLessThan(deckOffsetX(topDeck) - 0.5); // Clear of top-deck build cells.
       if (topDeck > 0) expect(bounds.min.y).toBeGreaterThan(deckElevation(topDeck - 1) + DECK_CLEAR_HEIGHT);
       assets.clear(parent);

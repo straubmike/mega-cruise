@@ -262,6 +262,12 @@ export class ShipDeckScene {
     }
   }
 
+  prepareOcean(renderer: THREE.WebGLRenderer): void {
+    this.ocean.render(renderer,this.cameraController.camera);
+  }
+
+  resetOcean(): void { this.ocean.reset(); }
+
   dispose(): void {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     this.saveTimer = null;

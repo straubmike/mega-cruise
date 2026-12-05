@@ -7,6 +7,7 @@
 - Own multiple ships: Purchase button in Ship Upgrades to keep your current boats, or trade in the active boat as before. Each purchase fills a separate drydock berth and adds another empty berth. The boat selector at the bottom of Ship Progress activates one boat and moves the camera to it. Switch in drydock; only the active boat operates. Each boat retains its rooms, crew, hull upgrades, walls, doors, and stairs across switching and save/reload.
 
 - Curved 3D hull, stacked deck cutaways, furnished rooms, real shadows, animated ocean and dock, and instanced walking passengers and crew.
+- Deep teal ocean driven by three independent 256² GPU FFT wave bands, with filtered displacement, sky and ship reflections, and depth-based refraction and absorption. Direct sun/moon glare is disabled. Sailing generates local hull waves, a persistent drifting foam and aeration field, and small bow/stern spray; the wake continues dissipating after engines stop. Repair basins remain drained.
 - Red antifouling lower hull below the waterline, with rounded bilges, a closed keel and a raked bow stem. Drydock keel blocks and bilge stands meet the shaped underwater body.
 - Modeled Pier 9 drydock: two extended repair basins, continuous port land, a central quay, and one outside sea gate per berth. The former inner gates and flooded lock chambers are removed, adding their length to the drained repair floors. Sailing restores the ocean; arrivals use the mooring pier.
 - Ships center between the outside gate and far wall with equal bow/stern clearance. Hull supports and the camera follow the vessel; room layouts, build coordinates, and the authored hangar stay intact.
@@ -17,7 +18,7 @@
 - A boarding ramp connects the gangway to the drydock quay or harbor pier. The ship's rails meet its handrails at an exact one-cell opening.
 - Every visible level renders its actual floors, rooms, walls, doors, glass, crew, and passengers at the same scale. Adding decks preserves the current camera zoom; press `V` to refit the whole ship to the view.
 - Room furniture is 15% smaller, with taller models fitted uniformly below the deck above. Room footprints and construction squares keep their original size.
-- The stern bridge sits directly on the top deck and follows its deck offset. Adding decks moves it to the new top deck; lower-deck cutaways omit the bridge, with no support tower passing through them.
+- The stern bridge stays one level above the top deck and follows its deck offset. Its support rests only on the top deck. Adding decks raises it; lower-deck cutaways omit the bridge, with no support tower passing through them.
 - Responsive WebGL viewport: right-drag to pan, Alt + left-drag or middle-drag to orbit, scroll to zoom, and `V` to reset the view.
 - In drydock, `R` rotates the room/furniture preview clockwise by 90 degrees. Rotate a dragged room footprint before releasing, or rotate copied rooms (including walls and doors) before pasting with `Ctrl+V`. Furnishing orientation is saved with the layout.
 - Keyboard shortcuts: `Q`/`E` or Page Down/Up for decks, `Space` to pause, `1`/`2` for speed, `O` for overlays, and `Esc` to cancel/select.
@@ -75,5 +76,8 @@ The browser suite covers construction, walls and doors, cancellation, save/reloa
 - `src/systems/EnvironmentLighting.ts`: drydock evening light and sailing daylight.
 - `src/systems/RoomModels.ts`: models for all 15 room types.
 - `src/systems/ShipAgents.ts`: wall-aware walking passengers and assigned crew, rendered with instancing.
-- `src/systems/OceanRenderer.ts`: animated water, sailing wake, harbor pier, and boarding gangway.
+- `src/systems/OceanRenderer.ts`: water integration, harbor pier, boarding gangway, and context recovery.
+- `src/systems/OceanSimulation.ts` and `OceanSurface.ts`: GPU FFT wave bands, filtered geometry, and water shading. FFT attribution is in `THIRD_PARTY_NOTICES.md`.
+- `src/systems/OceanWake.ts` and `OceanSpray.ts`: fixed-step hull waves, transported foam/aeration history, and droplets.
+- `src/systems/OceanOptics.ts`: HDR sky, planar scene reflections, and scene color/depth captures. `OceanGpuTimer.ts` records asynchronous per-pass GPU timings in the water mesh's `userData.ocean` diagnostics.
 - `src/systems/ThreeAssets.ts` and `DeckMaterials.ts`: shared GPU resources, static geometry batching, and procedural textures.
