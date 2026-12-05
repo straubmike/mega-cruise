@@ -1,6 +1,5 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
-import { deckWidth } from '@/sim/ShipFootprint';
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
@@ -702,9 +701,10 @@ export class GameSim {
     return { x: Math.floor(this.hullWidth / 2), y: 0 };
   }
 
-  /** Each deck below the top gains one usable bow row per added level. */
-  getDeckWidth(z = 0): number {
-    return deckWidth(this.hullWidth, this.deckCount, z);
+  /** Shared X footprint for every deck (optional z kept for call-site compat). */
+  getDeckWidth(_z?: number): number {
+    void _z;
+    return this.hullWidth;
   }
 
   getHallwayReport(): HallwayReport {
@@ -1954,7 +1954,7 @@ export class GameSim {
     this.funds -= deckCost;
     this.deckCount += 1;
     this.deckCallbacks.onAddDeck();
-    this.pushLog(`Added Deck ${this.deckCount} with an open layout; extended lower decks by one bow row (-$${deckCost})!`, 'good');
+    this.pushLog(`Added Deck ${this.deckCount} with an open shared footprint (-$${deckCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };

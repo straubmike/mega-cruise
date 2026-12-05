@@ -1471,7 +1471,7 @@ export class SimHud {
             <div class="card-meta">
               Top Deck ${snap.hullWidth}×${snap.hullHeight} (max ${v.maxWidth}×${v.maxHeight}) · ${snap.deckCount}/${v.maxDecks} Decks · ${snap.capacity}/${v.maxCapacity} Max Guests
             </div>
-            <div class="card-sub">${v.tagline} Each new top deck keeps its full base length and starts empty. Every existing lower deck extends forward by one bow row. Add walls or glass wherever you choose.</div>
+            <div class="card-sub">${v.tagline} Each new top deck shares the same X/Y footprint and starts empty. Add walls or glass wherever you choose.</div>
             <div class="row" style="margin-top:6px;">
               <button type="button" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>
                 ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${widenCost.toLocaleString()}${snap.builderDiscountPct > 0 ? ` · -${snap.builderDiscountPct}%` : ''})`}

@@ -449,7 +449,6 @@ export class ShipDeckScene {
           doors: this.deckManager.exportAllDoors(),
           stairs: this.deckManager.exportAllStairs(),
           bowGlazingVersion: 1,
-          deckGrowthVersion: 1,
           shipLayouts: Object.fromEntries(this.shipLayouts),
         };
         window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
@@ -469,7 +468,6 @@ export class ShipDeckScene {
         doors?: { x: number; y: number; edge: WallEdge; z: number }[];
         stairs?: { x: number; y: number; z: number; graphic: 'column' | 'up_down' | 'up' | 'down' }[];
         bowGlazingVersion?: number;
-        deckGrowthVersion?: number;
         shipLayouts?: Record<string, ShipLayout>;
       };
       if (!parsed?.sim || !Array.isArray(parsed.walls)) return;
@@ -479,12 +477,6 @@ export class ShipDeckScene {
       const h = Number(parsed.sim.hullHeight ?? STARTING_FOOTPRINT.height);
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
       this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1);
-      if (parsed.deckGrowthVersion !== 1) {
-        this.deckManager.restoreBottomBowGlazing();
-        const activeShipId = String(parsed.sim.activeShipId ?? 'ship-1');
-        const layout = this.shipLayouts.get(activeShipId);
-        if (layout) this.shipLayouts.set(activeShipId, { ...layout, walls: this.deckManager.exportAllWalls() });
-      }
       this.sim.importSaveData(parsed.sim);
     } catch {
       // Ignore corrupt save and start fresh
