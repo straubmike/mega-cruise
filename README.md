@@ -4,6 +4,8 @@
 
 ## What's in this build
 
+- Own multiple ships: Purchase button in Ship Upgrades to keep your current boats, or trade in the active boat as before. Each purchase fills a separate drydock berth and adds another empty berth. The boat selector at the bottom of Ship Progress activates one boat and moves the camera to it. Switch in drydock; only the active boat operates. Each boat retains its rooms, crew, hull upgrades, walls, doors, and stairs across switching and save/reload.
+
 - Curved 3D hull, stacked deck cutaways, furnished rooms, real shadows, animated ocean and dock, and instanced walking passengers and crew.
 - Red antifouling lower hull below the waterline, with rounded bilges, a closed keel and a raked bow stem. Drydock keel blocks and bilge stands meet the shaped underwater body.
 - Modeled Pier 9 drydock: two extended repair basins, continuous port land, a central quay, and one outside sea gate per berth. The former inner gates and flooded lock chambers are removed, adding their length to the drained repair floors. Sailing restores the ocean; arrivals use the mooring pier.

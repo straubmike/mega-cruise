@@ -46,6 +46,7 @@ import {
   HallwayReport,
   LogEntry,
   MilestoneProgress,
+  OwnedShip,
   PassengerStats,
   PlacementRotation,
   ProgressionTier,
@@ -100,6 +101,10 @@ export interface DeckSyncCallbacks {
    * so old layout cannot sit on the new gangway/footprint.
    */
   onClearLayout?: () => void;
+  /** Archive the outgoing layout before changing the active ship. */
+  onShipChanging?: (shipId: string) => void;
+  /** Restore the incoming layout and move rendering/input to its berth. */
+  onShipChanged?: (ship: OwnedShip) => void;
 }
 
 type Listener = (snapshot: SimSnapshot) => void;
@@ -112,6 +117,10 @@ export class GameSim {
   private debtPaymentPerLeg = 0;
   private reputation = 5;
   private vesselClassId: VesselClassId = 'coastal_bucket';
+  private activeShipId = 'ship-1';
+  private activeBerth = 0;
+  private nextShipSeq = 2;
+  private inactiveShips = new Map<string, OwnedShip>();
   private hullWidth = VESSEL_CLASSES.coastal_bucket.baseWidth;
   private hullHeight = VESSEL_CLASSES.coastal_bucket.baseHeight;
   private deckCount = VESSEL_CLASSES.coastal_bucket.baseDecks;
@@ -228,6 +237,13 @@ export class GameSim {
   exportSaveData(): Record<string, unknown> {
     return {
       v: 1,
+      activeShipId: this.activeShipId,
+      activeBerth: this.activeBerth,
+      nextShipSeq: this.nextShipSeq,
+      inactiveShips: structuredClone([...this.inactiveShips.values()]),
+      completedRefits: [...this.completedRefits],
+      unlockedTech: [...this.unlockedTech],
+      stats: { ...this.stats },
       voyageNumber: this.voyageNumber,
       funds: Math.round(this.funds),
       debtBalance: Math.round(this.debtBalance),
@@ -264,6 +280,29 @@ export class GameSim {
     this.debtPaymentPerLeg = Number(raw.debtPaymentPerLeg ?? 0);
     this.reputation = Number(raw.reputation ?? 5);
     this.vesselClassId = (raw.vesselClassId as VesselClassId) ?? 'coastal_bucket';
+    this.activeShipId = typeof raw.activeShipId === 'string' ? raw.activeShipId : 'ship-1';
+    this.activeBerth = Number(raw.activeBerth ?? 0);
+    this.inactiveShips.clear();
+    const berths = new Set([this.activeBerth]);
+    if (Array.isArray(raw.inactiveShips)) {
+      for (const ship of raw.inactiveShips as OwnedShip[]) {
+        if (!ship || typeof ship.id !== 'string' || ship.id === this.activeShipId ||
+          this.inactiveShips.has(ship.id) || !Number.isInteger(ship.berth) || ship.berth < 0 ||
+          berths.has(ship.berth) || !VESSEL_CLASSES[ship.vesselClassId] ||
+          !Number.isInteger(ship.hullWidth) || ship.hullWidth < 1 ||
+          !Number.isInteger(ship.hullHeight) || ship.hullHeight < 1 ||
+          !Number.isInteger(ship.deckCount) || ship.deckCount < 1 ||
+          !Array.isArray(ship.rooms) || !Array.isArray(ship.staff)) continue;
+        this.inactiveShips.set(ship.id, structuredClone({ ...ship,
+          staff: ship.staff.map(normalizeStaffMember), completedRefits: ship.completedRefits ?? [],
+        }));
+        berths.add(ship.berth);
+      }
+    }
+    this.nextShipSeq = Math.max(Number(raw.nextShipSeq ?? 2),
+      ...[this.activeShipId, ...this.inactiveShips.keys()].map((id) => (Number(id.replace('ship-', '')) || 1) + 1));
+    this.completedRefits = new Set((raw.completedRefits as string[]) ?? []);
+    this.unlockedTech = new Set((raw.unlockedTech as TechId[]) ?? []);
     this.hullWidth = Number(raw.hullWidth ?? 6);
     this.hullHeight = Number(raw.hullHeight ?? 4);
     this.deckCount = Number(raw.deckCount ?? 1);
@@ -287,6 +326,7 @@ export class GameSim {
     this.nextStaffSeq = Number(raw.nextStaffSeq ?? this.staff.length + 1);
     this.voyageHistory = Array.isArray(raw.voyageHistory) ? (raw.voyageHistory as VoyageSummary[]) : [];
     this.passengers = 0;
+    this.stats = { happiness: 78, hunger: 82, boredom: 76, health: 88, ...(raw.stats as PassengerStats | undefined) };
     this.activeEvent = null;
     this.lastSummary = null;
     this.syncTierUnlocks(false);
@@ -319,6 +359,88 @@ export class GameSim {
 
   getRooms(): readonly RoomInstance[] {
     return this.rooms;
+  }
+
+  private captureActiveShip(): OwnedShip {
+    return {
+      id: this.activeShipId, berth: this.activeBerth, vesselClassId: this.vesselClassId,
+      hullWidth: this.hullWidth, hullHeight: this.hullHeight, deckCount: this.deckCount,
+      rooms: this.rooms, staff: this.staff, stats: this.stats, completedRefits: [...this.completedRefits],
+      smartManagerEnabled: this.smartManagerEnabled, selectedRoute: this.selectedRoute,
+      selectedCruiseLength: this.selectedCruiseLength, activeFlag: this.activeFlag,
+      maritimeHeat: this.maritimeHeat, nextRoomSeq: this.nextRoomSeq, nextStaffSeq: this.nextStaffSeq,
+    };
+  }
+
+  getOwnedShips(): readonly OwnedShip[] {
+    return [...this.inactiveShips.values(), this.captureActiveShip()].sort((a, b) => a.berth - b.berth);
+  }
+
+  private restoreShip(ship: OwnedShip): void {
+    this.activeShipId = ship.id;
+    this.activeBerth = ship.berth;
+    this.vesselClassId = ship.vesselClassId;
+    this.hullWidth = ship.hullWidth;
+    this.hullHeight = ship.hullHeight;
+    this.deckCount = ship.deckCount;
+    this.rooms = ship.rooms;
+    this.staff = ship.staff;
+    this.stats = ship.stats ?? { happiness: 78, hunger: 82, boredom: 76, health: 88 };
+    this.completedRefits = new Set(ship.completedRefits);
+    this.smartManagerEnabled = ship.smartManagerEnabled;
+    this.selectedRoute = ship.selectedRoute;
+    this.selectedCruiseLength = ship.selectedCruiseLength;
+    this.activeFlag = ship.activeFlag;
+    this.maritimeHeat = ship.maritimeHeat;
+    this.nextRoomSeq = ship.nextRoomSeq;
+    this.nextStaffSeq = ship.nextStaffSeq;
+    this.passengers = 0;
+    this.activeEvent = null;
+    this.lastSummary = null;
+    this.voyageDispatchLock.clear();
+    this.syncTierUnlocks(false);
+    this.deckCallbacks.onShipChanged?.(ship);
+  }
+
+  selectShip(shipId: string): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to switch ships.' };
+    if (shipId === this.activeShipId) return { ok: true };
+    const ship = this.inactiveShips.get(shipId);
+    if (!ship) return { ok: false, message: 'Ship not found in your fleet.' };
+    this.deckCallbacks.onShipChanging?.(this.activeShipId);
+    this.inactiveShips.set(this.activeShipId, this.captureActiveShip());
+    this.inactiveShips.delete(shipId);
+    this.restoreShip(ship);
+    this.pushLog(`${VESSEL_CLASSES[ship.vesselClassId].name} is now active in Berth ${ship.berth + 1}.`, 'info');
+    this.emit();
+    return { ok: true };
+  }
+
+  purchaseVessel(targetId: VesselClassId): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Purchase ships in Drydock.' };
+    const target = VESSEL_CLASSES[targetId];
+    if (!target) return { ok: false, message: 'This ship is not for sale.' };
+    if (this.getStars() < target.minStars || this.voyageNumber < target.minVoyages) {
+      return { ok: false, message: `Requires ${target.minStars} stars & ${target.minVoyages} voyage(s).` };
+    }
+    const cost = this.getDrydockCost(target.purchaseCost);
+    if (this.funds < cost) return { ok: false, message: `Need $${cost.toLocaleString()} to buy this ship.` };
+    const berth = Math.max(...this.getOwnedShips().map((ship) => ship.berth)) + 1;
+    this.deckCallbacks.onShipChanging?.(this.activeShipId);
+    this.inactiveShips.set(this.activeShipId, this.captureActiveShip());
+    this.funds -= cost;
+    this.restoreShip({
+      id: `ship-${this.nextShipSeq++}`, berth, vesselClassId: targetId,
+      hullWidth: target.baseWidth, hullHeight: target.baseHeight, deckCount: target.baseDecks,
+      rooms: [], staff: [], stats: { happiness: 78, hunger: 82, boredom: 76, health: 88 },
+      completedRefits: [], smartManagerEnabled: false,
+      selectedRoute: ['bait_bay'], selectedCruiseLength: 'day_trip', activeFlag: 'domestic',
+      maritimeHeat: 0, nextRoomSeq: 1, nextStaffSeq: 1,
+    });
+    this.pushLog(`Purchased ${target.name} (-$${cost.toLocaleString()}). Active in Berth ${berth + 1}; Berth ${berth + 2} is empty and ready for another ship.`, 'good');
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
   }
 
   getRoomAt(x: number, y: number, z: number): RoomInstance | undefined {
@@ -525,7 +647,7 @@ export class GameSim {
    * Reaching either the Star Rating OR buying the Vessel Class unlocks that entire Tier automatically!
    */
   getProgressionTier(): ProgressionTier {
-    const vesselTier = VESSEL_CLASSES[this.vesselClassId].tier;
+    const vesselTier = Math.max(...this.getOwnedShips().map((ship) => VESSEL_CLASSES[ship.vesselClassId].tier));
     const starTier = Math.min(4, this.getStars());
     return Math.max(1, Math.min(4, Math.max(vesselTier, starTier))) as ProgressionTier;
   }
@@ -805,8 +927,8 @@ export class GameSim {
   }
 
   getNetEquity(): number {
-    const vesselVal = VESSEL_CLASSES[this.vesselClassId].tradeInValue;
-    const roomAssetVal = this.rooms.reduce((s, r) => s + Math.round(ROOM_CATALOG[r.typeId].cost * 0.5), 0);
+    const vesselVal = this.getOwnedShips().reduce((sum, ship) => sum + VESSEL_CLASSES[ship.vesselClassId].tradeInValue, 0);
+    const roomAssetVal = this.getOwnedShips().reduce((sum, ship) => sum + ship.rooms.reduce((s, r) => s + Math.round(ROOM_CATALOG[r.typeId].cost * 0.5), 0), 0);
     return Math.round(this.funds + vesselVal + roomAssetVal - this.debtBalance);
   }
 
@@ -1143,6 +1265,9 @@ export class GameSim {
     });
     return {
       phase: this.phase,
+      activeShipId: this.activeShipId,
+      fleet: this.getOwnedShips().map(({ id, berth, vesselClassId, hullWidth, hullHeight, deckCount }) =>
+        ({ id, berth, vesselClassId, hullWidth, hullHeight, deckCount })),
       voyageNumber: this.voyageNumber,
       funds: Math.round(this.funds),
       debtBalance: Math.round(this.debtBalance),
@@ -3032,8 +3157,8 @@ export class GameSim {
       this.pushLog(`Emergency Maritime Grant (+$${bailout.toLocaleString()}) kept you afloat!`, 'warn');
     }
 
-    const vesselAssetValue = VESSEL_CLASSES[this.vesselClassId].tradeInValue;
-    const roomsAssetValue = this.rooms.reduce((s, r) => s + Math.round(ROOM_CATALOG[r.typeId].cost * 0.5), 0);
+    const vesselAssetValue = this.getOwnedShips().reduce((sum, ship) => sum + VESSEL_CLASSES[ship.vesselClassId].tradeInValue, 0);
+    const roomsAssetValue = this.getOwnedShips().reduce((sum, ship) => sum + ship.rooms.reduce((s, r) => s + Math.round(ROOM_CATALOG[r.typeId].cost * 0.5), 0), 0);
     const cashAfter = Math.round(this.funds);
     const debtAfter = Math.round(this.debtBalance);
     const netWorth = Math.round(cashAfter + vesselAssetValue + roomsAssetValue - debtAfter);

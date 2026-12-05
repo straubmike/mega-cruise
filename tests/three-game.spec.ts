@@ -561,6 +561,79 @@ test('boarding ramps align with the reserved cell and leave one rail opening in 
   }
 });
 
+test('railing ends beside slanted glazing and the gangway have upright end posts on every visible deck', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    const scope = window as ProbedWindow;
+    scope.__THREE_DEVTOOLS__ = new EventTarget();
+    scope.__THREE_DEVTOOLS__.addEventListener('observe', (event) => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function (scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__shipProbe = { scene, camera };
+        render.call(this, scene, camera);
+      };
+    });
+  });
+  const save = starterSave();
+  save.sim.vesselClassId = 'party_ferry';
+  save.sim.hullWidth = 12;
+  save.sim.hullHeight = 8;
+  save.sim.deckCount = 2;
+  save.sim.rooms = [];
+  save.sim.staff = [];
+  save.doors = [];
+  save.walls = [0, 1].flatMap((z) => Array.from({ length: 8 }, (_, y) => ({
+    x: z === 0 ? 12 : 11, y, z, edge: 1, style: 'slanted_tinted_glass' as const, bowWindow: true,
+  })));
+  await seed(page, save);
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as ProbedWindow).__shipProbe));
+  for (const selectedDeck of [0, 1]) {
+    if (selectedDeck) await page.locator('[data-mm-deck="1"]').click();
+    await page.screenshot({ path: `test-results/rail-end-posts-deck-${selectedDeck}.png` });
+    const data = await page.evaluate(() => {
+      const ship = (window as ProbedWindow).__shipProbe!.scene.getObjectByName('ship-renderer')!;
+      const meshes: { positions: number[]; matrix: number[] }[] = [];
+      ship.getObjectByName('ship-hull')!.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh && !Array.isArray(mesh.material) && (mesh.material as THREE.MeshStandardMaterial).color.getHex() === 0xe2e4d7) {
+          meshes.push({ positions: Array.from(mesh.geometry.getAttribute('position').array), matrix: mesh.matrixWorld.toArray() });
+        }
+      });
+      return { meshes, x: ship.position.x, z: ship.position.z };
+    });
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const meshes = data.meshes.map(({ positions, matrix }) => new THREE.Mesh(
+      new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+        .applyMatrix4(new THREE.Matrix4().fromArray(matrix)), material));
+    const hasPost = (x: number, z: number, deck: number, height: number) => new THREE.Raycaster(
+      new THREE.Vector3(data.x + x, deckElevation(deck) + height, data.z + z - 0.1),
+      new THREE.Vector3(0, 0, 1), 0, 0.2).intersectObjects(meshes).length > 0;
+    try {
+      // Check below and above the middle rail so a horizontal rail cannot mask a missing upright.
+      for (const height of [0.1, 0.28]) {
+        for (const x of [5.5, 6.5]) expect(hasPost(x, -0.72, 0, height), `gangway end x=${x}, height=${height}`).toBe(true);
+        expect(hasPost(6, -0.72, 0, height), 'gangway remains open').toBe(false);
+        for (let deck = 0; deck <= selectedDeck; deck++) {
+          for (const z of [-0.72, 7.72]) {
+            const width = deck === 0 ? 13 : 12;
+            expect(hasPost(width - 1.5 + deckOffsetX(deck), z, deck, height),
+              `glazing end on deck ${deck + 1}, side ${z}, height=${height}`).toBe(true);
+            expect(hasPost(width - 0.9 + deckOffsetX(deck), z, deck, height), 'glazing return remains clear').toBe(false);
+          }
+        }
+      }
+    } finally {
+      meshes.forEach((mesh) => mesh.geometry.dispose());
+      material.dispose();
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 test('voyages, crew, pause and return-to-dock remain playable', async ({ page }) => {
   await seed(page, starterSave());
   await page.goto('/');
@@ -1056,11 +1129,11 @@ test('drydock land leaves the full extended basins clear up to their outside gat
   }
 });
 
-test('single outside gates retain their anchors and ships center in the longer drained berths', () => {
-  // The original outside gates stay fixed; the former inner gates at x=-8 are gone.
+test('single outside gates retain seaward anchors and ships center in equally spaced berths', () => {
+  // Seaward X anchors stay fixed; the second berth moves closer to match later quay gaps.
   for (const [width, height, outerX, secondCenter] of [
-    [10, 6, -26, -29], [12, 7, -26, -29], [12, 8, -26, -31], [14, 9, -28, -33],
-    [16, 10, -30, -35], [18, 11, -32, -37], [20, 12, -34, -39], [22, 13, -36, -41],
+    [10, 6, -26, -21.25], [12, 7, -26, -21.75], [12, 8, -26, -22.25], [14, 9, -28, -22.75],
+    [16, 10, -30, -23.25], [18, 11, -32, -23.75], [20, 12, -34, -24.25], [22, 13, -36, -24.75],
   ]) {
     const layout = createDrydockLayout(width, height);
     expect(layout.locks).toEqual([

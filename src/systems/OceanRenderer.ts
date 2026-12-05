@@ -113,7 +113,7 @@ export class OceanRenderer {
     uniforms.uBowLength.value = bowLength(height);
     uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
     this.pier.visible = snap.phase === 'docked';
-    this.drydock.update(snap.phase === 'drydock', width, height, Math.floor(snap.hullWidth / 2));
+    this.drydock.update(snap.phase === 'drydock', width, height, Math.floor(snap.hullWidth / 2), snap.fleet);
     const signature = `${width},${height}`;
     if (signature !== this.signature) {
       this.signature = signature;

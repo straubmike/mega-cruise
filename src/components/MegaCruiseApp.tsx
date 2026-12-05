@@ -216,6 +216,7 @@ export function MegaCruiseApp() {
           <button type="button" id="btn-toggle-rail" className="rail-collapse-btn" aria-label="Collapse ship progress" title="Collapse/Expand Panel">▲</button>
         </div>
         <div id="left-rail-body" className="left-rail-body" />
+        <div id="fleet-selector" className="fleet-selector" />
       </aside>
       <button type="button" id="btn-expand-rail" className="rail-expand-fab" title="Show Ship Progress Panel" style={{ display: 'none' }}>
         ▶ Ship &amp; Goals

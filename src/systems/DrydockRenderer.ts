@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DrydockMaterials } from '@/systems/DrydockMaterials';
-import { createDrydockLayout, DockLock, DRYDOCK_DETAIL_SCALE } from '@/systems/DrydockLayout';
+import { createDrydockLayout, createFleetDrydockLayout, DockLock, DRYDOCK_DETAIL_SCALE } from '@/systems/DrydockLayout';
+import type { FleetShip } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { buildPier9Hangar } from '@/systems/Pier9Hangar';
 import { bowLength, HULL_BILGE_BEAM, HULL_BILGE_Y, HULL_KEEL_Y } from '@/systems/ShipHull';
@@ -32,13 +33,13 @@ export class DrydockRenderer {
     scene.add(this.root);
   }
 
-  update(visible: boolean, width: number, height: number, gangwayX: number): void {
+  update(visible: boolean, width: number, height: number, gangwayX: number, fleet?: readonly FleetShip[]): void {
     this.root.visible = visible;
     if (!visible) return;
-    const signature = `${width}:${height}:${gangwayX}`;
+    const signature = fleet ? JSON.stringify(fleet) : `${width}:${height}:${gangwayX}`;
     if (signature === this.signature) return;
     this.signature = signature;
-    this.build(width, height, gangwayX);
+    this.build(width, height, gangwayX, fleet);
   }
 
   private box(x: number, y: number, z: number, w: number, h: number, d: number,
@@ -93,17 +94,23 @@ export class DrydockRenderer {
     this.solidTarget.add(solids); this.lightTarget.add(lights);
   }
 
-  private build(width: number, height: number, gangwayX: number): void {
+  private build(width: number, height: number, gangwayX: number, fleet?: readonly FleetShip[]): void {
     const a = this.assets;
     a.clear(this.solids);
     a.clear(this.lights);
     a.clear(this.hangar);
-    const layout = createDrydockLayout(width, height);
+    const fleetLayout = fleet ? createFleetDrydockLayout(fleet) : undefined;
+    const layout = fleetLayout ?? createDrydockLayout(width, height);
+    width = fleetLayout?.width ?? width;
+    height = fleetLayout?.height ?? height;
     const { left, right, back, front, secondBack, secondFront, coast, yardStartX, shipOffsetX } = layout;
     const [mainBasin, secondBasin] = layout.basins;
-    const boardingX = shipOffsetX + gangwayX;
+    const ships = fleetLayout?.ships ?? [{ width, hullWidth: width, hullHeight: height, x: shipOffsetX, z: 0, berth: 0 }];
+    const lastFront = layout.basins[layout.basins.length - 1].minZ;
+    this.root.userData.berthCount = layout.basins.length;
+    this.root.userData.occupiedBerths = ships.map((ship) => ship.berth);
     this.waterCutout.set(mainBasin.minX, mainBasin.minZ, mainBasin.maxX, mainBasin.maxZ);
-    this.secondaryWaterCutout.set(secondBasin.minX, secondBasin.minZ, secondBasin.maxX, secondBasin.maxZ);
+    this.secondaryWaterCutout.set(secondBasin.minX, lastFront, secondBasin.maxX, secondBasin.maxZ);
     const facade = back + 2.15;
     const stairs = [right - 2];
 
@@ -132,11 +139,13 @@ export class DrydockRenderer {
     // Finish the missing side walls and the two sides of the central divider.
     for (const rect of layout.basins) {
       this.retainingWall(right, rect.minZ, right, rect.maxZ);
-      this.retainingWall(left, rect.minZ, right, rect.minZ, true, rect === mainBasin ? boardingX : undefined);
+      const ship = ships.find((entry) => layout.basins[entry.berth] === rect);
+      this.retainingWall(left, rect.minZ, right, rect.minZ, true,
+        ship ? ship.x + (fleetLayout ? Math.floor(ship.hullWidth / 2) : gangwayX) : undefined);
       this.box(right + 1.0, APRON + 0.02, (rect.minZ + rect.maxZ) / 2, 0.06, 0.02, rect.maxZ - rect.minZ, YELLOW);
     }
-    this.retainingWall(right, secondBack, left, secondBack);
-    let coastCursor = secondFront - 80;
+    for (const rect of layout.basins.slice(1)) this.retainingWall(right, rect.maxZ, left, rect.maxZ);
+    let coastCursor = lastFront - 80;
     for (const lock of [...layout.locks].sort((a, b) => a.centerZ - b.centerZ)) {
       this.retainingWall(coast, coastCursor, coast, lock.centerZ - lock.width / 2, false);
       coastCursor = lock.centerZ + lock.width / 2;
@@ -148,7 +157,7 @@ export class DrydockRenderer {
       this.wallLamp(x, APRON - 0.72, back - 0.28);
       this.beacon(x, APRON, back - 0.05);
     }
-    for (let z = back - 3; z > secondFront; z -= 4.5) {
+    for (let z = back - 3; z > lastFront; z -= 4.5) {
       if (layout.locks.some((lock) => Math.abs(z - lock.centerZ) < lock.width / 2 + 0.6)) continue;
       this.box(left + 0.27, APRON - 0.65, z, 0.16, 0.12, 0.35, DARK, 0.5);
       this.surface(left + 0.36, APRON - 0.69, z, 0.1, 0.055, 0.28, this.materials.lamp);
@@ -156,7 +165,7 @@ export class DrydockRenderer {
       this.beacon(left, APRON, z);
     }
     // Narrower stair footprints still connect the original floor and lock-quay levels.
-    for (const z of [back, secondBack]) {
+    for (const z of layout.basins.map((rect) => rect.maxZ)) {
       const anchor = new THREE.Vector3(stairs[0], FLOOR, z);
       this.scaledDetails('yard-stairs', anchor, anchor, () => this.staircase(stairs[0], z),
         new THREE.Vector3(DRYDOCK_DETAIL_SCALE, 1, DRYDOCK_DETAIL_SCALE));
@@ -211,16 +220,23 @@ export class DrydockRenderer {
     const inspectionArea = new THREE.Vector3(left + 2, FLOOR, back - 4);
     this.scaledDetails('inspection-area', inspectionArea, inspectionArea,
       () => this.workZone(left + 2.0, back - 4.0, 2.7, 3.4, true));
-    const hullCenter = (height - 1) / 2;
-    for (let x = 0; x < width; x += 2) for (const side of [-1, 1]) {
-      this.shipStand(x + shipOffsetX, hullCenter + side * (height + 0.44) * 0.5 * HULL_BILGE_BEAM);
-    }
-    for (let x = 1; x < width + bowLength(height) - 2.5; x += 3) {
-      this.box(x + shipOffsetX, (FLOOR + HULL_KEEL_Y) / 2, hullCenter, 0.8, HULL_KEEL_Y - FLOOR, 0.75, 0x514c43);
+    for (const ship of ships) {
+      const hullCenter = ship.z + (ship.hullHeight - 1) / 2;
+      for (let x = 0; x < ship.width; x += 2) for (const side of [-1, 1]) {
+        this.shipStand(x + ship.x, hullCenter + side * (ship.hullHeight + 0.44) * 0.5 * HULL_BILGE_BEAM);
+      }
+      for (let x = 1; x < ship.width + bowLength(ship.hullHeight) - 2.5; x += 3) {
+        this.box(x + ship.x, (FLOOR + HULL_KEEL_Y) / 2, hullCenter, 0.8, HULL_KEEL_Y - FLOOR, 0.75, 0x514c43);
+      }
     }
 
     a.batch(this.solids);
-    buildBoardingRamp(this.solids, a, boardingX, front - 0.4, APRON + 0.085);
+    for (const ship of ships) {
+      const basin = layout.basins[ship.berth];
+      const ramp = buildBoardingRamp(this.solids, a, ship.x + (fleetLayout ? Math.floor(ship.hullWidth / 2) : gangwayX),
+        basin.minZ - 0.4 - ship.z, APRON + 0.085);
+      ramp.position.z = ship.z;
+    }
   }
 
   private retainingWall(x: number, z: number, nx: number, nz: number, decorate = true, gateX?: number): void {

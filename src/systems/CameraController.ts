@@ -17,6 +17,7 @@ export class CameraController {
   private targetY = 0;
   private deckY = 0.9;
   private worldOffsetX = 0;
+  private worldOffsetZ = 0;
   private width = 1;
   private height = 1;
   private right = new THREE.Vector3();
@@ -69,7 +70,7 @@ export class CameraController {
     // Aim below the deck to include its hull supports and the repair floor.
     // Follow upper decks at the same rate as the existing deck transitions.
     this.targetY = (elevation - 0.9) * 0.75;
-    this.target.set((bowTip - 1.85) / 2 + this.worldOffsetX, this.targetY, (height - 1) / 2);
+    this.target.set((bowTip - 1.85) / 2 + this.worldOffsetX, this.targetY, (height - 1) / 2 + this.worldOffsetZ);
     if (reset) {
       this.azimuth = HOME_AZIMUTH;
       this.polar = HOME_POLAR;
@@ -87,9 +88,11 @@ export class CameraController {
     this.deckY = elevation;
   }
 
-  setWorldOffset(x: number): void {
+  setWorldOffset(x: number, z = 0): void {
     this.target.x += x - this.worldOffsetX;
+    this.target.z += z - this.worldOffsetZ;
     this.worldOffsetX = x;
+    this.worldOffsetZ = z;
     this.sync();
   }
 
