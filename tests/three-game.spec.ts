@@ -3,27 +3,35 @@ import * as THREE from 'three';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { VESSEL_CLASSES } from '@/sim/data/vessels';
 import { createDrydockLayout } from '@/systems/DrydockLayout';
+import { bowLength } from '@/systems/ShipHull';
+import { DECK_CLEAR_HEIGHT, DECK_HEIGHT, DECK_PLATE_THICKNESS, deckElevation, deckOffsetX } from '@/systems/ThreeAssets';
+import type { WallStyle } from '@/core/DeckManager';
 
 const STORAGE_KEY = 'mega_cruise_save_v2';
 type Cell = { x: number; y: number; rotation?: number };
 type SavedRoom = { id: string; code: string; typeId: string; rotation?: number; x: number; y: number; z: number; cells: Cell[]; cleanliness: number; broken: boolean };
 type SavedStair = { x: number; y: number; z: number; graphic: 'column' | 'up_down' | 'up' | 'down' };
-type SavedGame = { sim: { v: number; funds: number; rooms: SavedRoom[]; staff?: unknown[]; hullWidth: number; hullHeight: number; deckCount: number; [key: string]: unknown }; walls: { x: number; y: number; z: number; edge: number }[]; doors: { x: number; y: number; z: number; edge: number }[]; stairs?: SavedStair[] };
+type SavedGame = { sim: { v: number; funds: number; rooms: SavedRoom[]; staff?: unknown[]; hullWidth: number; hullHeight: number; deckCount: number; [key: string]: unknown }; walls: { x: number; y: number; z: number; edge: number; style?: WallStyle; bowWindow?: boolean }[]; doors: { x: number; y: number; z: number; edge: number }[]; stairs?: SavedStair[]; bowGlazingVersion?: number };
+type ProbedWindow = Window & {
+  __THREE_DEVTOOLS__?: EventTarget;
+  __shipProbe?: { scene: THREE.Object3D; camera: THREE.Camera };
+};
 
 /** World-space fixtures are projected independently of the input implementation. */
 function project(page: Page, x: number, y: number, w = 10, h = 6, deck = 0, azimuth = Math.PI * 3 / 4, zoom = 1.35): Cell {
   const viewport = page.viewportSize()!;
-  const span = Math.max(22, (w + h) * 1.3);
+  const bowTip = w + Math.max(7.4, h * 0.65);
+  const span = Math.max(22, bowTip + 1.85 + h);
   const aspect = viewport.width / viewport.height;
   const camera = new THREE.OrthographicCamera(-span * aspect / 2, span * aspect / 2, span / 2, -span / 2, 0.1, 180);
-  const target = new THREE.Vector3((w - 1) / 2, deck * 1.35 * 0.75, (h - 1) / 2);
+  const target = new THREE.Vector3((bowTip - 1.85) / 2, deck * DECK_HEIGHT * 0.75, (h - 1) / 2);
   const polar = 68 * Math.PI / 180;
   camera.position.set(target.x + 40 * Math.sin(polar) * Math.sin(azimuth), target.y + 40 * Math.cos(polar), target.z + 40 * Math.sin(polar) * Math.cos(azimuth));
   camera.zoom = zoom;
   camera.updateProjectionMatrix();
   camera.lookAt(target);
   camera.updateMatrixWorld();
-  const point = new THREE.Vector3(x, 0.9 + deck * 1.35, y).project(camera);
+  const point = new THREE.Vector3(x + deckOffsetX(deck), deckElevation(deck), y).project(camera);
   return { x: (point.x + 1) * viewport.width / 2, y: (1 - point.y) * viewport.height / 2 };
 }
 
@@ -62,7 +70,7 @@ function starterSave(): SavedGame {
   return {
     sim: { v: 1, funds: 100_000, hullWidth: 10, hullHeight: 6, deckCount: 1, vesselClassId: 'coastal_bucket', nextRoomSeq: 10,
       rooms: [room(1, 'bunk', 0, 1), room(2, 'staff_cabin', 3, 4), room(3, 'snack', 4, 1), room(4, 'toilet', 8, 1, 0, 1, 2)] },
-    walls: [], doors: [], stairs: [],
+    walls: [], doors: [], stairs: [], bowGlazingVersion: 1,
   };
 }
 
@@ -73,8 +81,9 @@ test('renders Three.js, zones rooms, inspects and saves the playable layout acro
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await expect(page.locator('canvas')).toHaveCount(1);
-  // Fresh vessel is a blank slate — no preinstalled perimeter walls.
-  expect((await saved(page))?.walls ?? []).toEqual([]);
+  // The starter deck has upright tinted bow glazing and a blank interior.
+  await expect.poll(async () => (await saved(page))?.walls.length).toBe(6);
+  expect((await saved(page))!.walls.every((wall) => wall.bowWindow && wall.style === 'tinted_glass')).toBe(true);
   await zone(page, 'cabins', 'bunk', 0, 1, 1, 2);
   await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(1);
   await zone(page, 'cabins', 'staff_cabin', 3, 4, 4, 5);
@@ -103,6 +112,7 @@ test('wall and door tools preserve edges; demolish and pointer cancellation work
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="solid"]').click();
   const a = project(page, 2, 1.53);
   const b = project(page, 4, 1.53);
   await page.mouse.click(a.x, a.y);
@@ -125,6 +135,430 @@ test('wall and door tools preserve edges; demolish and pointer cancellation work
   await page.reload();
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   expect((await saved(page))?.walls.length).toBeGreaterThan(0);
+});
+
+test('Walls submenu builds, replaces, saves, and clears full glass, slanted panels, and window walls', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#dock-tool-wall').click();
+  await expect(page.locator('[data-build-wall]')).toHaveCount(6);
+  await expect(page.locator('[data-build-wall="glass"] strong')).toHaveText('Full Glass');
+  await expect(page.locator('[data-build-wall="window_wall"] strong')).toHaveText('Glass Wall');
+  await expect(page.locator('[data-build-wall="tinted_glass"] strong')).toHaveText('Tinted Full Glass');
+  await page.screenshot({ path: 'test-results/wall-panel-menu.png' });
+  await page.locator('[data-build-wall="glass"]').click();
+  await expect(page.locator('#bottom-drawer')).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.locator('#active-tool-text')).toContainText('Full Glass');
+  const start = project(page, 2, 1.53), end = project(page, 4, 1.53);
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.click(end.x, end.y);
+  await expect.poll(async () => (await saved(page))?.walls.filter((wall) => wall.style === 'glass').length).toBe(3);
+  // Paint a different panel over an existing run without creating duplicate barriers.
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="slanted_glass"]').click();
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.click(end.x, end.y);
+  await expect.poll(async () => (await saved(page))?.walls.filter((wall) => wall.style === 'slanted_glass').length).toBe(3);
+  expect((await saved(page))!.walls.filter((wall) => !wall.bowWindow)).toHaveLength(3);
+  await page.screenshot({ path: 'test-results/slanted-glass-panels.png' });
+  for (const style of ['tinted_glass', 'slanted_tinted_glass']) {
+    await page.locator('#dock-tool-wall').click();
+    await page.locator(`[data-build-wall="${style}"]`).click();
+    await page.mouse.click(start.x, start.y);
+    await page.mouse.click(end.x, end.y);
+    await expect.poll(async () => (await saved(page))?.walls.filter((wall) => !wall.bowWindow && wall.style === style).length).toBe(3);
+  }
+  await page.screenshot({ path: 'test-results/tinted-slanted-glass-panels.png' });
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="window_wall"]').click();
+  await expect(page.locator('#active-tool-text')).toContainText('Glass Wall');
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.click(end.x, end.y);
+  await expect.poll(async () => (await saved(page))?.walls.filter((wall) => !wall.bowWindow && wall.style === 'window_wall').length).toBe(3);
+  await page.screenshot({ path: 'test-results/window-wall-panels.png' });
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))!.walls.filter((wall) => !wall.bowWindow).every((wall) => wall.style === 'window_wall')).toBe(true);
+  await page.locator('#dock-tool-demolish').click();
+  const middle = project(page, 3, 1.53);
+  await page.mouse.click(middle.x, middle.y);
+  await expect.poll(async () => (await saved(page))?.walls.filter((wall) => !wall.bowWindow).length).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test('placed walls trim behind slanted glass and restore their shape when the glazing is removed', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    const scope = window as ProbedWindow;
+    const hook = new EventTarget();
+    hook.addEventListener('observe', (event) => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function (scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__shipProbe = { scene, camera };
+        render.call(this, scene, camera);
+      };
+    });
+    scope.__THREE_DEVTOOLS__ = hook;
+  });
+  const save = starterSave();
+  save.sim.rooms = [];
+  save.walls = [
+    { x: 9, y: 1, z: 0, edge: 1, style: 'slanted_tinted_glass' },
+    { x: 9, y: 2, z: 0, edge: 1, style: 'slanted_tinted_glass' },
+    { x: 9, y: 4, z: 0, edge: 0 }, // Outside this glass run: keep the original shape.
+  ];
+  await seed(page, save);
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as ProbedWindow).__shipProbe));
+  const inspect = () => page.evaluate(() => {
+    const level = (window as ProbedWindow).__shipProbe!.scene.getObjectByName('deck-walls-0')!;
+    let count = 0, excess = -Infinity, distantMaxX = -Infinity;
+    level.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh || (mesh.material as THREE.MeshStandardMaterial).color.getHex() !== 0xe7e4d7) return;
+      const positions = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+        if (z > 1.4 && z < 1.6) { count++; excess = Math.max(excess, x - 9.5 + (y - 0.04) / 1.27); }
+        if (z > 3.4 && z < 3.6) distantMaxX = Math.max(distantMaxX, x);
+      }
+    });
+    return { count, excess, distantMaxX };
+  });
+  for (const style of ['solid', 'window_wall']) {
+    await page.locator('#dock-tool-wall').click();
+    await page.locator(`[data-build-wall="${style}"]`).click();
+    const point = project(page, 9, 1.53);
+    await page.mouse.click(point.x, point.y);
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(async () => (await saved(page))?.walls.filter((wall) => wall.x === 9 &&
+      (wall.edge === 2 && wall.y === 1 || wall.edge === 0 && wall.y === 2) && (wall.style ?? 'solid') === style).length).toBe(1);
+    await expect.poll(async () => (await inspect()).count).toBeGreaterThan(0);
+    expect((await inspect()).excess).toBeLessThan(-0.009);
+    expect((await inspect()).distantMaxX).toBeCloseTo(9.5125);
+  }
+  await page.screenshot({ path: 'test-results/trimmed-wall-glass-junction.png' });
+  await page.reload();
+  await page.waitForFunction(() => Boolean((window as ProbedWindow).__shipProbe));
+  expect((await inspect()).excess).toBeLessThan(-0.009);
+  await page.locator('#dock-tool-demolish').click();
+  for (const y of [1, 2]) {
+    const point = project(page, 9.47, y);
+    await page.mouse.click(point.x, point.y);
+  }
+  await expect.poll(async () => (await saved(page))?.walls.filter((wall) => wall.style === 'slanted_tinted_glass').length).toBe(0);
+  await expect.poll(async () => (await inspect()).excess).toBeGreaterThan(0.4);
+  expect(errors).toEqual([]);
+});
+
+test('new upper decks keep full length, remain unglazed, and preserve existing bow panels', async ({ page }) => {
+  const save = starterSave();
+  save.sim.vesselClassId = 'party_ferry';
+  save.walls = [{ x: 9, y: 2, edge: 1, z: 0, style: 'tinted_glass', bowWindow: true }];
+  const originalRooms = save.sim.rooms;
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.screenshot({ path: 'test-results/pointed-bow.png' });
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-stamp-deck]').click();
+  await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
+  await expect.poll(async () => (await saved(page))?.walls.filter((wall) => wall.z === 1).length).toBe(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('q');
+  await expect(page.locator('#dock-deck-size')).toHaveText('11×6');
+  // The extra row is real buildable space, without moving any existing room.
+  await page.locator('#dock-tool-hallway').click();
+  await page.waitForTimeout(300);
+  await drag(page, project(page, 10, 2), project(page, 10, 3));
+  await expect.poll(async () => (await saved(page))?.sim.rooms.some((r) => r.typeId === 'hallway' && r.cells.some((c) => c.x === 10))).toBe(true);
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-stamp-deck]').click();
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 3/3');
+  await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await saved(page))?.walls.length).toBe(1);
+  const result = (await saved(page))!;
+  expect(result.walls).toEqual([{ x: 11, y: 2, edge: 1, z: 0, style: 'tinted_glass', bowWindow: true }]);
+  expect(result.sim.rooms.filter((room) => room.typeId !== 'hallway')).toEqual(originalRooms);
+  await page.keyboard.press('v');
+  await page.mouse.wheel(0, -240);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'test-results/three-deck-sloping-bow.png' });
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 800, y: 500 }, { x: 890, y: 520 });
+  await page.keyboard.up('Alt');
+  await page.screenshot({ path: 'test-results/three-deck-bow-profile.png' });
+  await page.reload();
+  await expect(page.locator('#dock-deck-size')).toHaveText('12×6');
+  expect((await saved(page))!.walls).toEqual(result.walls);
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-size')).toHaveText('11×6');
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
+});
+
+test('deck additions keep the real lower layout and camera scale without forcing glass', async ({ page }) => {
+  // Three's existing devtools hook observes the actual renderer without adding game UI or debug APIs.
+  await page.addInitScript(() => {
+    const scope = window as ProbedWindow;
+    const hook = new EventTarget();
+    hook.addEventListener('observe', (event) => {
+      const observed = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof observed.render !== 'function') return;
+      const render = observed.render;
+      observed.render = function (scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__shipProbe = { scene, camera };
+        render.call(this, scene, camera);
+      };
+    });
+    scope.__THREE_DEVTOOLS__ = hook;
+  });
+  const save = starterSave();
+  save.sim.vesselClassId = 'party_ferry';
+  save.walls = [{ x: 2, y: 2, edge: 1, z: 0 }];
+  save.doors = [{ x: 3, y: 4, edge: 0, z: 0 }];
+  await seed(page, save);
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as ProbedWindow).__shipProbe));
+  await page.locator('#top-btn-crew').click();
+  await page.locator('[data-hire-role="housekeeping"]').click();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => {
+    const heads = (window as ProbedWindow).__shipProbe?.scene.getObjectByName('ship-agent-heads') as THREE.InstancedMesh | undefined;
+    return Boolean(heads && heads.count > 0);
+  });
+  const inspect = () => page.evaluate(() => {
+    const { scene, camera } = (window as ProbedWindow).__shipProbe!;
+    const ship = scene.getObjectByName('ship-renderer')!;
+    const geometryInfo = (mesh: THREE.Mesh) => {
+      mesh.geometry.computeBoundingBox();
+      return { color: (mesh.material as THREE.MeshStandardMaterial).color.getHex(),
+        vertices: mesh.geometry.getAttribute('position').count,
+        min: mesh.geometry.boundingBox!.min.toArray(), max: mesh.geometry.boundingBox!.max.toArray() };
+    };
+    const floors = scene.getObjectByName('ship-floors')!.children.map((floor) => {
+      const tiles = floor.children.find((node) => (node as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh;
+      const matrix = floor.matrixWorld.elements;
+      tiles.geometry.computeBoundingBox();
+      return { name: floor.name, x: matrix[12], y: matrix[13], tiles: tiles.count,
+        scale: [Math.hypot(matrix[0], matrix[1], matrix[2]), Math.hypot(matrix[4], matrix[5], matrix[6]), Math.hypot(matrix[8], matrix[9], matrix[10])],
+        tileSize: tiles.geometry.boundingBox!.max.toArray().map((max, i) => max - tiles.geometry.boundingBox!.min.toArray()[i]) };
+    });
+    const rooms = ship.getObjectByName('ship-rooms')!.children.filter((node) => (node as THREE.Mesh).isMesh).map((node) => geometryInfo(node as THREE.Mesh));
+    const lowerWalls: ReturnType<typeof geometryInfo>[] = [];
+    ship.getObjectByName('deck-walls-0')!.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (mesh.isMesh && !Array.isArray(mesh.material) && (mesh.material as THREE.MeshStandardMaterial).color.getHex() === 0xe7e4d7) lowerWalls.push(geometryInfo(mesh));
+    });
+    const hullColors: number[] = [];
+    const hullHeights: Record<string, number[]> = {};
+    ship.getObjectByName('ship-hull')!.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      const color = (mesh.material as THREE.MeshStandardMaterial).color.getHex();
+      hullColors.push(color);
+      if (color === 0xe4e4d5 || color === 0xd6c39d) {
+        const positions = mesh.geometry.getAttribute('position'), heights = new Set<number>(hullHeights[color] ?? []);
+        for (let i = 0; i < positions.count; i++) heights.add(Math.round(positions.getY(i) * 10000) / 10000);
+        hullHeights[color] = [...heights];
+      }
+    });
+    const heads = scene.getObjectByName('ship-agent-heads') as THREE.InstancedMesh;
+    const matrix = heads.instanceMatrix.array;
+    const people = { count: heads.count, y: matrix[13], scale: [Math.hypot(matrix[0], matrix[1], matrix[2]), Math.hypot(matrix[4], matrix[5], matrix[6]), Math.hypot(matrix[8], matrix[9], matrix[10])] };
+    const bridge = ship.getObjectByName('stern-bridge');
+    return { projection: [camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]], floors, rooms, lowerWalls, hullColors, hullHeights, people,
+      bridge: bridge ? { x: bridge.matrixWorld.elements[12] - ship.matrixWorld.elements[12], y: bridge.matrixWorld.elements[13] } : null };
+  });
+  const before = await inspect();
+  expect(before.rooms.length).toBeGreaterThan(0);
+  expect(before.lowerWalls).toHaveLength(1);
+  expect(before.bridge?.y).toBeCloseTo(deckElevation(0));
+  for (const count of [2, 3]) {
+    await page.locator('#top-btn-shipyard').click();
+    await page.locator('[data-stamp-deck]').click();
+    await expect(page.locator('#dock-deck-num')).toHaveText(`Deck ${count}/${count}`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(({ z, elevation }) => {
+      const level = (window as ProbedWindow).__shipProbe?.scene.getObjectByName(`deck-floor-${z}`);
+      return Boolean(level && Math.abs(level.matrixWorld.elements[13] - elevation) < 1e-6);
+    }, { z: count - 1, elevation: deckElevation(count - 1) });
+    const after = await inspect();
+    expect(after.bridge?.x).toBeCloseTo(deckOffsetX(count - 1) - 1.05);
+    expect(after.bridge?.y).toBeCloseTo(deckElevation(count - 1));
+    expect(after.projection).toEqual(before.projection);
+    expect(after.rooms).toEqual(before.rooms);
+    expect(after.lowerWalls).toEqual(before.lowerWalls);
+    expect(after.people.count).toBe(before.people.count);
+    expect(after.people.y).toBeCloseTo(before.people.y);
+    after.people.scale.forEach((size, i) => expect(size).toBeCloseTo(before.people.scale[i]));
+    expect(after.floors).toHaveLength(count);
+    for (const [z, floor] of after.floors.entries()) {
+      expect(floor.y).toBeCloseTo(deckElevation(z));
+      expect(floor.x - after.floors[0].x).toBeCloseTo(deckOffsetX(z));
+      expect(floor.scale).toEqual([1, 1, 1]);
+      expect(floor.tileSize[0]).toBeCloseTo(1);
+      expect(floor.tileSize[2]).toBeCloseTo(1);
+      expect(floor.tiles).toBe((10 + count - 1 - z) * 6);
+      if (z > 0) {
+        const underside = Math.round((floor.y - DECK_PLATE_THICKNESS) * 10000) / 10000;
+        expect(underside - after.floors[z - 1].y).toBeCloseTo(DECK_CLEAR_HEIGHT);
+        expect(after.hullHeights[0xd6c39d]).toContain(underside);
+        expect(after.hullHeights[0xd6c39d]).toContain(Math.round((floor.y - 0.01) * 10000) / 10000);
+      }
+    }
+    expect(after.hullColors).not.toContain(0xe9e8da); // No solid replacement for built lower decks.
+    expect(after.hullColors).not.toContain(0x9dc2bc); // No generated window strips.
+    expect((await saved(page))!.walls).toEqual(save.walls);
+  }
+  await page.screenshot({ path: 'test-results/full-layout-stacked-decks.png' });
+  await page.keyboard.press('q');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/3');
+  const lowerCutaway = await inspect();
+  expect(lowerCutaway.bridge).toBeNull();
+  expect(lowerCutaway.hullColors).not.toContain(0xecebdd);
+  await page.screenshot({ path: 'test-results/lower-deck-without-bridge.png' });
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 3/3');
+  expect((await inspect()).bridge?.y).toBeCloseTo(deckElevation(2));
+  const frontRailAt = async (z: number, side = false) => {
+    const data = await page.evaluate(() => {
+      const ship = (window as ProbedWindow).__shipProbe!.scene.getObjectByName('ship-renderer')!;
+      const rails: { positions: number[]; matrix: number[] }[] = [];
+      ship.getObjectByName('ship-hull')!.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (mesh.isMesh && !Array.isArray(mesh.material) && (mesh.material as THREE.MeshStandardMaterial).color.getHex() === 0xd0b682) {
+          rails.push({ positions: Array.from(mesh.geometry.getAttribute('position').array), matrix: mesh.matrixWorld.toArray() });
+        }
+      });
+      return { offset: ship.position.x, rails };
+    });
+    const ray = new THREE.Raycaster(new THREE.Vector3(data.offset + deckOffsetX(2) + (side ? 8.9 : 10.5),
+      deckElevation(2) + 0.38, side ? -1.5 : z), new THREE.Vector3(side ? 0 : -1, 0, side ? 1 : 0), 0, 1.5);
+    return data.rails.some(({ positions, matrix }) => {
+      const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.applyMatrix4(new THREE.Matrix4().fromArray(matrix));
+      const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+      try { return ray.intersectObject(new THREE.Mesh(geometry, material)).length > 0; }
+      finally { geometry.dispose(); material.dispose(); }
+    });
+  };
+  expect(await frontRailAt(2)).toBe(true);
+  await page.keyboard.press('v');
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="glass"]').click();
+  const frontStart = project(page, 9.47, 2, 12, 6, 2), frontEnd = project(page, 9.47, 3, 12, 6, 2);
+  await page.mouse.click(frontStart.x, frontStart.y);
+  await page.mouse.click(frontEnd.x, frontEnd.y);
+  await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 2 && wall.style === 'glass').length).toBe(2);
+  expect((await saved(page))!.walls.filter((wall) => wall.z === 2)).toEqual([
+    { x: 9, y: 2, edge: 1, z: 2, style: 'glass' }, { x: 9, y: 3, edge: 1, z: 2, style: 'glass' },
+  ]);
+  await expect.poll(() => frontRailAt(2)).toBe(false);
+  expect(await frontRailAt(3)).toBe(false);
+  await page.screenshot({ path: 'test-results/glass-without-rails.png' });
+  await page.keyboard.down('Shift');
+  await page.mouse.click(frontStart.x, frontStart.y);
+  await page.keyboard.up('Shift');
+  await expect.poll(() => frontRailAt(2)).toBe(true);
+  expect(await frontRailAt(3)).toBe(false);
+  expect(await frontRailAt(0, true)).toBe(true);
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="slanted_glass"]').click();
+  const slantedStart = project(page, 9.47, 0, 12, 6, 2), slantedEnd = project(page, 9.47, 5, 12, 6, 2);
+  await page.mouse.click(slantedStart.x, slantedStart.y);
+  await page.mouse.click(slantedEnd.x, slantedEnd.y);
+  await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 2 && wall.style === 'slanted_glass').length).toBe(6);
+  await expect.poll(() => frontRailAt(0, true)).toBe(false);
+  await page.keyboard.press('q');
+  const lowerStart = project(page, 10.47, 0, 12, 6, 1), lowerEnd = project(page, 10.47, 5, 12, 6, 1);
+  await page.mouse.click(lowerStart.x, lowerStart.y);
+  await page.mouse.click(lowerEnd.x, lowerEnd.y);
+  await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 1 && wall.style === 'slanted_glass').length).toBe(6);
+  await page.keyboard.press('e');
+  await page.screenshot({ path: 'test-results/stacked-slanted-windows.png' });
+});
+
+test('boarding ramps align with the reserved cell and leave one rail opening in drydock and harbor', async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as ProbedWindow;
+    scope.__THREE_DEVTOOLS__ = new EventTarget();
+    scope.__THREE_DEVTOOLS__.addEventListener('observe', (event) => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function (scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__shipProbe = { scene, camera };
+        render.call(this, scene, camera);
+      };
+    });
+  });
+  const save = starterSave();
+  save.sim.deckCount = 3; // Lower bow growth must not move the reserved boarding cell.
+  save.sim.vesselClassId = 'party_ferry';
+  await seed(page, save);
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as ProbedWindow).__shipProbe));
+  expect((await saved(page))!.sim.deckCount).toBe(3);
+  const inspect = () => page.evaluate(() => {
+    const scene = (window as ProbedWindow).__shipProbe!.scene;
+    const ship = scene.getObjectByName('ship-renderer')!;
+    const drydock = scene.getObjectByName('pier-9-drydock')!;
+    const ramps = scene.getObjectsByProperty('name', 'boarding-ramp');
+    const ramp = ramps.find((node) => {
+      for (let p: THREE.Object3D | null = node; p; p = p.parent) if (!p.visible) return false;
+      return true;
+    })!;
+    const meshes = (root: THREE.Object3D, color: number) => {
+      const result: { positions: number[]; matrix: number[] }[] = [];
+      root.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (mesh.isMesh && !Array.isArray(mesh.material) && (mesh.material as THREE.MeshStandardMaterial).color.getHex() === color) {
+          result.push({ positions: Array.from(mesh.geometry.getAttribute('position').array), matrix: mesh.matrixWorld.toArray() });
+        }
+      });
+      return result;
+    };
+    return { offset: ship.position.x, drydock: drydock.visible, rails: meshes(ship.getObjectByName('ship-hull')!, 0xd0b682),
+      ramp: meshes(ramp, 0xc1c8be) };
+  });
+  for (const phase of ['drydock', 'docked']) {
+    if (phase === 'docked') {
+      await page.locator('#btn-sail').click();
+      await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
+      await page.locator('#btn-return-now').click();
+      await expect(page.locator('#btn-return-drydock')).toBeVisible();
+    }
+    const data = await inspect(), x = 5 + data.offset;
+    expect(data.drydock).toBe(phase === 'drydock');
+    const rebuild = (items: typeof data.rails) => items.map(({ positions, matrix }) => {
+      const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.applyMatrix4(new THREE.Matrix4().fromArray(matrix));
+      return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    });
+    const rails = rebuild(data.rails), ramp = rebuild(data.ramp);
+    try {
+      for (const dx of [-0.55, -0.45, 0, 0.45, 0.55]) {
+        const hits = new THREE.Raycaster(new THREE.Vector3(x + dx, 1.28, -2), new THREE.Vector3(0, 0, 1), 0, 2).intersectObjects(rails);
+        expect(hits.length > 0).toBe(Math.abs(dx) > 0.5);
+      }
+      const shoreZ = phase === 'drydock' ? -5.9 : -2.8, shoreY = phase === 'drydock' ? 2.435 : 0.683;
+      for (const [z, y] of [[shoreZ + 0.01, shoreY], [-0.51, 0.9]]) {
+        const hit = new THREE.Raycaster(new THREE.Vector3(x, 4, z), new THREE.Vector3(0, -1, 0)).intersectObjects(ramp)[0];
+        expect(hit).toBeTruthy();
+        expect(hit.point.y).toBeCloseTo(y, 2);
+      }
+    } finally {
+      for (const mesh of [...rails, ...ramp]) { mesh.geometry.dispose(); mesh.material.dispose(); }
+    }
+    await page.screenshot({ path: `test-results/boarding-ramp-${phase}.png` });
+  }
 });
 
 test('voyages, crew, pause and return-to-dock remain playable', async ({ page }) => {
@@ -163,8 +597,8 @@ test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a sin
   await expect(page.locator('#dock-deck-size')).toHaveText('12×7');
   await page.locator('[data-stamp-deck]').click();
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
-  // Newly purchased / stamped decks stay blank — no auto perimeter walls on z=1.
-  expect(((await saved(page))?.walls ?? []).filter((w) => w.z === 1)).toEqual([]);
+  // New decks start empty; glazing is optional.
+  await expect.poll(async () => (await saved(page))?.walls.filter((w) => w.z === 1).length).toBe(0);
   await page.keyboard.press('Escape');
   await page.keyboard.press('q');
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/2');
@@ -186,7 +620,7 @@ test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a sin
   await expect.poll(async () => (await saved(page))?.sim.deckCount).toBe(2);
   await page.reload();
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/2');
-  await expect(page.locator('#dock-deck-size')).toHaveText('12×7');
+  await expect(page.locator('#dock-deck-size')).toHaveText('13×7');
 });
 
 test('all room models and the largest six-deck liner render from the existing save format', async ({ page }) => {
@@ -230,20 +664,20 @@ test('ray picking still builds and selects the correct cells on an elevated, rot
   await page.keyboard.press('v');
   await page.locator('[data-bottom-menu="cabins"]').click();
   await page.locator('[data-build-room="bunk"]').click();
-  await drag(page, project(page, 4, 2, 10, 6, 1), project(page, 5, 3, 10, 6, 1));
+  await drag(page, project(page, 4, 2, 11, 6, 1), project(page, 5, 3, 11, 6, 1));
   await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.z === 1).length).toBe(1);
   await page.keyboard.down('Alt');
   await drag(page, { x: 800, y: 500 }, { x: 900, y: 500 });
   await page.keyboard.up('Alt');
   const azimuth = Math.PI * 3 / 4 - 0.6;
-  await drag(page, project(page, 7, 2, 10, 6, 1, azimuth), project(page, 8, 3, 10, 6, 1, azimuth));
+  await drag(page, project(page, 7, 2, 11, 6, 1, azimuth), project(page, 8, 3, 11, 6, 1, azimuth));
   await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.z === 1).length).toBe(2);
   const upperRooms = (await saved(page))!.sim.rooms.filter((room) => room.z === 1);
   expect(upperRooms[1].cells).toEqual(expect.arrayContaining([{ x: 7, y: 2 }, { x: 8, y: 3 }]));
   await page.mouse.wheel(0, -150);
   await page.waitForTimeout(100);
   await page.locator('#dock-tool-select').click();
-  const point = project(page, 7, 2, 10, 6, 1, azimuth, 1.35 * Math.exp(0.15));
+  const point = project(page, 7, 2, 11, 6, 1, azimuth, 1.35 * Math.exp(0.15));
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText(`Room ${upperRooms[1].code}`);
 });
@@ -268,7 +702,10 @@ test('room upgrades retain room identity and footprint while updating the 3D mod
 });
 
 test('hallway zones and drag-to-extend survive the merge into the 3D build tools', async ({ page }) => {
-  await seed(page, starterSave());
+  const save = starterSave();
+  // Leave the gangway corridor clear: the generic fixture's snack bar occupies (5,1–2).
+  save.sim.rooms = save.sim.rooms.filter((room) => room.typeId !== 'snack');
+  await seed(page, save);
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.locator('[data-bottom-menu="cabins"]').click();
@@ -304,7 +741,7 @@ test('hallway zones and drag-to-extend survive the merge into the 3D build tools
 
 test('box copy and paste retain complete room footprints, bulkheads, and doors', async ({ page }) => {
   const save = starterSave();
-  save.walls = [{ x: 0, y: 1, edge: 0, z: 0 }];
+  save.walls = [{ x: 0, y: 1, edge: 0, z: 0, style: 'glass' }];
   save.doors = [{ x: 1, y: 1, edge: 0, z: 0 }];
   await seed(page, save);
   await page.goto('/');
@@ -320,7 +757,7 @@ test('box copy and paste retain complete room footprints, bulkheads, and doors',
   const result = (await saved(page))!;
   const copy = result.sim.rooms.find((room) => room.id !== 'room-1' && room.typeId === 'bunk')!;
   expect(copy.cells).toEqual(expect.arrayContaining([{ x: 6, y: 3 }, { x: 6, y: 4 }, { x: 7, y: 3 }, { x: 7, y: 4 }]));
-  expect(result.walls).toEqual(expect.arrayContaining([{ x: 6, y: 3, edge: 0, z: 0 }]));
+  expect(result.walls).toEqual(expect.arrayContaining([{ x: 6, y: 3, edge: 0, z: 0, style: 'glass' }]));
   expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 3, edge: 0, z: 0 }]));
 });
 
@@ -385,7 +822,7 @@ test('R rotates a room footprint before release and rejects a rotated footprint 
 test('R rotates copied rooms with their doors and walls and stays inactive outside drydock', async ({ page }) => {
   const save = starterSave();
   save.sim.rooms = [room(1, 'bunk', 0, 1, 0, 3, 2)];
-  save.walls = [{ x: 0, y: 1, edge: 0, z: 0 }];
+  save.walls = [{ x: 0, y: 1, edge: 0, z: 0, style: 'slanted_tinted_glass' }];
   save.doors = [{ x: 2, y: 1, edge: 0, z: 0 }];
   await seed(page, save);
   await page.goto('/');
@@ -405,7 +842,7 @@ test('R rotates copied rooms with their doors and walls and stays inactive outsi
   const copy = result.sim.rooms.find((room) => room.id !== 'room-1')!;
   expect(copy.rotation).toBe(1);
   expect(copy.cells).toEqual(expect.arrayContaining([{ x: 6, y: 2 }, { x: 7, y: 2 }, { x: 6, y: 3 }, { x: 7, y: 3 }, { x: 6, y: 4 }, { x: 7, y: 4 }]));
-  expect(result.walls).toEqual(expect.arrayContaining([{ x: 7, y: 2, edge: 1, z: 0 }]));
+  expect(result.walls).toEqual(expect.arrayContaining([{ x: 7, y: 2, edge: 1, z: 0, style: 'slanted_tinted_glass' }]));
   expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 4, edge: 1, z: 0 }]));
   expect(result.sim.rooms.find((room) => room.id === 'room-1')!.cells).toEqual(save.sim.rooms[0].cells);
   const offDeck = project(page, 9, 5);
@@ -536,7 +973,7 @@ test('stairs tool places a column, blocks rooms, and persists through reload', a
   await page.locator('#dock-tool-stairs').click();
   await expect(page.locator('[data-build-stair="column"]')).toBeVisible();
   await page.locator('[data-build-stair="column"]').click();
-  const point = project(page, 2, 2);
+  const point = project(page, 2, 2, 11);
   await page.mouse.click(point.x, point.y);
   await expect.poll(async () => (await saved(page))?.stairs?.length).toBe(2);
   const stairs = (await saved(page))!.stairs!;
@@ -549,7 +986,7 @@ test('stairs tool places a column, blocks rooms, and persists through reload', a
   // Rooms cannot overwrite stair cells.
   await page.locator('[data-bottom-menu="cabins"]').click();
   await page.locator('[data-build-room="bunk"]').click();
-  await drag(page, project(page, 2, 2), project(page, 3, 3));
+  await drag(page, project(page, 2, 2, 11), project(page, 3, 3, 11));
   await expect(page.locator('#hud-toast')).toContainText(/stairs|Gangway/i);
   expect((await saved(page))!.sim.rooms).toHaveLength(0);
   await page.reload();
@@ -572,13 +1009,13 @@ test('up/down stairs place paired graphics and red-block when a neighbor deck ha
   await page.locator('#dock-tool-stairs').click();
   await page.locator('[data-build-stair="up_down"]').click();
   // Deck 0 targeting (3,2) writes down-stair onto deck 1 — room blocks.
-  await page.mouse.click(project(page, 3, 2).x, project(page, 3, 2).y);
+  await page.mouse.click(project(page, 3, 2, 11).x, project(page, 3, 2, 11).y);
   await expect(page.locator('#hud-toast')).toContainText(/Blocked/i);
   expect((await saved(page))?.stairs ?? []).toHaveLength(0);
   // Clear path: place up/down at empty (1,1) — deck 0 gets up_down, deck 1 gets down.
   await page.locator('#dock-tool-stairs').click();
   await page.locator('[data-build-stair="up_down"]').click();
-  await page.mouse.click(project(page, 1, 1).x, project(page, 1, 1).y);
+  await page.mouse.click(project(page, 1, 1, 11).x, project(page, 1, 1, 11).y);
   await expect.poll(async () => (await saved(page))?.stairs?.length).toBe(2);
   expect((await saved(page))!.stairs).toEqual(
     expect.arrayContaining([
@@ -588,24 +1025,20 @@ test('up/down stairs place paired graphics and red-block when a neighbor deck ha
   );
 });
 
-test('drydock land leaves both basins and full-length lock channels clear for every vessel', () => {
+test('drydock land leaves the full extended basins clear up to their outside gates', () => {
   for (const vessel of Object.values(VESSEL_CLASSES)) {
     for (const [width, height] of [[vessel.baseWidth, vessel.baseHeight], [vessel.maxWidth, vessel.maxHeight]]) {
       const layout = createDrydockLayout(width, height);
-      const waterChannels = layout.locks.map((lock) => ({
-        minX: lock.outerX, maxX: lock.innerX,
-        minZ: lock.centerZ - lock.width / 2, maxZ: lock.centerZ + lock.width / 2,
-      }));
       for (const [index, lock] of layout.locks.entries()) {
-        expect(lock.innerX - lock.outerX).toBeGreaterThanOrEqual(width + 4);
         expect(lock.width).toBeGreaterThanOrEqual(height + 2);
-        expect(waterChannels[index].minZ).toBeGreaterThan(layout.basins[index].minZ + 1);
-        expect(waterChannels[index].maxZ).toBeLessThan(layout.basins[index].maxZ - 1);
+        expect(lock.outerX).toBe(layout.basins[index].minX);
+        expect(lock.centerZ - lock.width / 2).toBeGreaterThan(layout.basins[index].minZ + 1);
+        expect(lock.centerZ + lock.width / 2).toBeLessThan(layout.basins[index].maxZ - 1);
       }
       for (const land of layout.land) {
         expect(land.maxX).toBeGreaterThan(land.minX);
         expect(land.maxZ).toBeGreaterThan(land.minZ);
-        for (const clear of [...layout.basins, ...waterChannels]) {
+        for (const clear of layout.basins) {
           const overlapX = Math.max(0, Math.min(land.maxX, clear.maxX) - Math.max(land.minX, clear.minX));
           const overlapZ = Math.max(0, Math.min(land.maxZ, clear.maxZ) - Math.max(land.minZ, clear.minZ));
           expect(overlapX * overlapZ).toBe(0);
@@ -615,25 +1048,28 @@ test('drydock land leaves both basins and full-length lock channels clear for ev
   }
 });
 
-test('compact drydock preserves the original locks and fits every unchanged ship footprint', () => {
-  // Recorded lock anchors for the base and maximum size of each existing vessel.
+test('single outside gates retain their anchors and ships center in the longer drained berths', () => {
+  // The original outside gates stay fixed; the former inner gates at x=-8 are gone.
   for (const [width, height, outerX, secondCenter] of [
     [10, 6, -26, -29], [12, 7, -26, -29], [12, 8, -26, -31], [14, 9, -28, -33],
     [16, 10, -30, -35], [18, 11, -32, -37], [20, 12, -34, -39], [22, 13, -36, -41],
   ]) {
     const layout = createDrydockLayout(width, height);
     expect(layout.locks).toEqual([
-      { centerZ: (height - 1) / 2, width: height + 5, outerX, innerX: -8 },
-      { centerZ: secondCenter, width: height + 5, outerX, innerX: -8 },
+      { centerZ: (height - 1) / 2, width: height + 5, outerX },
+      { centerZ: secondCenter, width: height + 5, outerX },
     ]);
     const [basin] = layout.basins;
     expect(basin.minX).toBeLessThan(-2);
     expect(basin.maxX).toBeGreaterThan(width + 2);
     expect(basin.minZ).toBeLessThan(-2);
     expect(basin.maxZ).toBeGreaterThan(height + 2);
-    const area = layout.basins.reduce((total, rect) => total + (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ), 0);
-    const previousArea = (Math.max(32, width + 20) + 8)
-      * (height + 5.6 + Math.max(12, height + 5) + Math.max(24, height * 2 + 10));
-    expect(area).toBeLessThan(previousArea * 0.5);
+    expect(basin.minX).toBe(outerX);
+    expect(basin.maxX - basin.minX).toBeGreaterThan(width + bowLength(height) + 1.85 + 20);
+    const stern = -1.85 + layout.shipOffsetX, bow = width + bowLength(height) + layout.shipOffsetX;
+    expect(stern - basin.minX).toBeCloseTo(basin.maxX - bow);
+    expect((stern + bow) / 2).toBeCloseTo((basin.minX + basin.maxX) / 2);
+    expect(stern - basin.minX).toBeGreaterThan(10);
+    expect(layout.yardStartX).toBe(-8);
   }
 });

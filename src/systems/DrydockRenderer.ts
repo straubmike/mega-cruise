@@ -3,6 +3,8 @@ import { DrydockMaterials } from '@/systems/DrydockMaterials';
 import { createDrydockLayout, DockLock, DRYDOCK_DETAIL_SCALE } from '@/systems/DrydockLayout';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { buildPier9Hangar } from '@/systems/Pier9Hangar';
+import { bowLength, HULL_BILGE_BEAM, HULL_BILGE_Y, HULL_KEEL_Y } from '@/systems/ShipHull';
+import { BOARDING_WIDTH, buildBoardingRamp } from '@/systems/BoardingRamp';
 
 const FLOOR = -1.3;
 const APRON = 2.35;
@@ -30,13 +32,13 @@ export class DrydockRenderer {
     scene.add(this.root);
   }
 
-  update(visible: boolean, width: number, height: number): void {
+  update(visible: boolean, width: number, height: number, gangwayX: number): void {
     this.root.visible = visible;
     if (!visible) return;
-    const signature = `${width}:${height}`;
+    const signature = `${width}:${height}:${gangwayX}`;
     if (signature === this.signature) return;
     this.signature = signature;
-    this.build(width, height);
+    this.build(width, height, gangwayX);
   }
 
   private box(x: number, y: number, z: number, w: number, h: number, d: number,
@@ -91,21 +93,21 @@ export class DrydockRenderer {
     this.solidTarget.add(solids); this.lightTarget.add(lights);
   }
 
-  private build(width: number, height: number): void {
+  private build(width: number, height: number, gangwayX: number): void {
     const a = this.assets;
     a.clear(this.solids);
     a.clear(this.lights);
     a.clear(this.hangar);
     const layout = createDrydockLayout(width, height);
-    const { left, right, back, front, secondBack, secondFront, coast } = layout;
+    const { left, right, back, front, secondBack, secondFront, coast, yardStartX, shipOffsetX } = layout;
     const [mainBasin, secondBasin] = layout.basins;
+    const boardingX = shipOffsetX + gangwayX;
     this.waterCutout.set(mainBasin.minX, mainBasin.minZ, mainBasin.maxX, mainBasin.maxZ);
     this.secondaryWaterCutout.set(secondBasin.minX, secondBasin.minZ, secondBasin.maxX, secondBasin.maxZ);
     const facade = back + 2.15;
-    const stairs = [width + 6];
+    const stairs = [right - 2];
 
-    // Continuous raised land surrounds both drained floors. The entrances stay
-    // open through the quay, exposing real harbor water between the lock gates.
+    // The former lock chambers now belong to the continuous drained repair floors.
     for (const rect of layout.land) {
       const x = (rect.minX + rect.maxX) / 2, z = (rect.minZ + rect.maxZ) / 2;
       const block = new THREE.Mesh(new THREE.BoxGeometry(rect.maxX - rect.minX, APRON - FLOOR, rect.maxZ - rect.minZ), a.material(0x74716a));
@@ -130,16 +132,10 @@ export class DrydockRenderer {
     // Finish the missing side walls and the two sides of the central divider.
     for (const rect of layout.basins) {
       this.retainingWall(right, rect.minZ, right, rect.maxZ);
-      this.retainingWall(left, rect.minZ, right, rect.minZ);
+      this.retainingWall(left, rect.minZ, right, rect.minZ, true, rect === mainBasin ? boardingX : undefined);
       this.box(right + 1.0, APRON + 0.02, (rect.minZ + rect.maxZ) / 2, 0.06, 0.02, rect.maxZ - rect.minZ, YELLOW);
     }
     this.retainingWall(right, secondBack, left, secondBack);
-    // Seaward walls stop at the gate abutments rather than running through them.
-    for (const rect of layout.basins) {
-      const lock = layout.locks[rect === mainBasin ? 0 : 1];
-      this.retainingWall(left, lock.centerZ - lock.width / 2, left, rect.minZ);
-      this.retainingWall(left, rect.maxZ, left, lock.centerZ + lock.width / 2);
-    }
     let coastCursor = secondFront - 80;
     for (const lock of [...layout.locks].sort((a, b) => a.centerZ - b.centerZ)) {
       this.retainingWall(coast, coastCursor, coast, lock.centerZ - lock.width / 2, false);
@@ -173,10 +169,9 @@ export class DrydockRenderer {
         this.cargoTank(width + 7.0, FLOOR, secondBack - 5.0);
       });
 
-    // Author the complete hangar at its original proportions, then fit it to the
-    // compact quay. Its floor stays on the apron; ship and lock transforms stay untouched.
+    // Keep the authored hangar on its existing quay while the berths extend seaward.
     const authoredRight = Math.max(32, width + 20);
-    buildPier9Hangar(this.hangar, a, this.materials, left, authoredRight, 0, APRON);
+    buildPier9Hangar(this.hangar, a, this.materials, yardStartX, authoredRight, 0, APRON);
     const apronEquipment = new THREE.Group(), apronLights = new THREE.Group();
     this.withTargets(apronEquipment, apronLights, () => {
       this.cabinet(5.2, APRON, -0.65, 0x285e80);
@@ -188,9 +183,9 @@ export class DrydockRenderer {
     });
     a.batch(apronEquipment);
     this.hangar.add(apronEquipment, apronLights);
-    const hangarScaleX = (right - left) / (authoredRight - left);
+    const hangarScaleX = (right - yardStartX) / (authoredRight - yardStartX);
     this.hangar.scale.set(hangarScaleX, DRYDOCK_DETAIL_SCALE, DRYDOCK_DETAIL_SCALE);
-    this.hangar.position.set(left * (1 - hangarScaleX), APRON * (1 - DRYDOCK_DETAIL_SCALE), facade);
+    this.hangar.position.set(yardStartX * (1 - hangarScaleX), APRON * (1 - DRYDOCK_DETAIL_SCALE), facade);
     this.hangar.traverse(object => {
       if (object instanceof THREE.PointLight) {
         object.distance *= DRYDOCK_DETAIL_SCALE;
@@ -216,13 +211,19 @@ export class DrydockRenderer {
     const inspectionArea = new THREE.Vector3(left + 2, FLOOR, back - 4);
     this.scaledDetails('inspection-area', inspectionArea, inspectionArea,
       () => this.workZone(left + 2.0, back - 4.0, 2.7, 3.4, true));
-    for (let x = 0; x < width; x += 2) for (const z of [-0.72, height - 0.28]) this.shipStand(x, z);
-    for (let x = 1; x < width; x += 3) this.box(x, (FLOOR - 0.48) / 2, (height - 1) / 2, 0.8, -0.48 - FLOOR, 0.75, 0x514c43);
+    const hullCenter = (height - 1) / 2;
+    for (let x = 0; x < width; x += 2) for (const side of [-1, 1]) {
+      this.shipStand(x + shipOffsetX, hullCenter + side * (height + 0.44) * 0.5 * HULL_BILGE_BEAM);
+    }
+    for (let x = 1; x < width + bowLength(height) - 2.5; x += 3) {
+      this.box(x + shipOffsetX, (FLOOR + HULL_KEEL_Y) / 2, hullCenter, 0.8, HULL_KEEL_Y - FLOOR, 0.75, 0x514c43);
+    }
 
     a.batch(this.solids);
+    buildBoardingRamp(this.solids, a, boardingX, front - 0.4, APRON + 0.085);
   }
 
-  private retainingWall(x: number, z: number, nx: number, nz: number, decorate = true): void {
+  private retainingWall(x: number, z: number, nx: number, nz: number, decorate = true, gateX?: number): void {
     const length = Math.hypot(nx - x, nz - z);
     if (length < 0.05) return;
     const horizontal = Math.abs(nx - x) > Math.abs(nz - z);
@@ -234,7 +235,7 @@ export class DrydockRenderer {
       this.surface(px, (APRON + FLOOR) / 2, pz, horizontal ? step - 0.015 : 0.4,
         APRON - FLOOR, horizontal ? 0.4 : step - 0.015, this.materials.wall);
       this.box(px, APRON + 0.025, pz, horizontal ? step : 0.57, 0.12, horizontal ? 0.57 : step, 0xbab1a0);
-      if (!decorate) continue;
+      if (!decorate || (gateX !== undefined && Math.abs(px - gateX) < 0.8)) continue;
       this.box(px + normalX * 0.85, FLOOR + 0.02, pz + normalZ * 0.85,
         horizontal ? step : 0.045, 0.02, horizontal ? 0.045 : step, YELLOW);
       if (i % 2) continue;
@@ -248,28 +249,16 @@ export class DrydockRenderer {
       spill.rotation.y = Math.atan2(normalX, normalZ);
       this.beacon(px, APRON, pz);
     }
-    this.railing(x, z, nx, nz, APRON);
+    if (gateX !== undefined) {
+      this.railing(x, z, gateX - BOARDING_WIDTH / 2, z, APRON);
+      this.railing(gateX + BOARDING_WIDTH / 2, z, nx, nz, APRON);
+    } else this.railing(x, z, nx, nz, APRON);
   }
 
   private entranceLock(lock: DockLock, index: number): void {
-    const low = lock.centerZ - lock.width / 2, high = lock.centerZ + lock.width / 2;
-    this.retainingWall(lock.outerX, low, lock.innerX, low);
-    this.retainingWall(lock.innerX, high, lock.outerX, high);
-    this.plane((lock.innerX + lock.outerX) / 2, FLOOR - 0.08, lock.centerZ,
-      lock.innerX - lock.outerX, lock.width, this.materials.concrete, true, 6);
-    for (const side of [-1, 1]) {
-      const z = lock.centerZ + side * (lock.width / 2 - 0.22);
-      // Rubber rubbing strips sit above the chamber's waterline.
-      for (const y of [0.25, 0.8]) this.box((lock.innerX + lock.outerX) / 2, y, z,
-        lock.innerX - lock.outerX - 0.4, 0.16, 0.15, 0x283734);
-      for (let x = lock.outerX + 1.4; x < lock.innerX - 0.8; x += 3.0) {
-        this.bollard(x, APRON, z + side * 0.65);
-        this.box(x, 0.55, z - side * 0.05, 0.13, 1.6, 0.14, 0x263633);
-      }
-    }
-    // Each entrance has an outer sea gate and an inner basin gate. Both use
-    // paired, braced miter leaves with a traversable catwalk above the seal.
-    for (const gateX of [lock.outerX, lock.innerX]) {
+    const low = lock.centerZ - lock.width / 2;
+    // One outside gate per berth; no inner gate, sill, catwalk, or chamber walls remain.
+    const gateX = lock.outerX;
       for (const side of [-1, 1]) {
         const hinge = new THREE.Vector3(gateX, 0, lock.centerZ + side * lock.width / 2);
         const tip = new THREE.Vector3(gateX + 0.6, 0, lock.centerZ);
@@ -295,7 +284,7 @@ export class DrydockRenderer {
           new THREE.Vector3(tip.x + offset, APRON + 0.9, tip.z), 0.045);
         this.assets.cylinder(this.solidTarget, hinge.x, (APRON + FLOOR) / 2, hinge.z, 0.32, APRON - FLOOR + 0.2, 0x597375, 0.65);
         const equipmentZ = hinge.z + side * 0.85;
-        const landDirection = gateX === lock.outerX ? 1 : -1;
+        const landDirection = 1;
         const equipmentX = gateX + landDirection * 0.8;
         this.box(equipmentX, APRON + 0.48, equipmentZ, 0.9, 0.95, 0.8, 0x375f68, 0.5);
         this.surface(equipmentX + 0.47, APRON + 0.61, equipmentZ, 0.03, 0.2, 0.25, this.materials.lamp);
@@ -303,9 +292,8 @@ export class DrydockRenderer {
         this.beam(new THREE.Vector3(gateX + landDirection * 1.4, APRON + 0.25, equipmentZ),
           new THREE.Vector3(hinge.x + 0.2, APRON + 0.25, hinge.z), 0.12, 0xb5b8a7);
       }
-    }
     const label = this.assets.label(`LOCK ${String(index).padStart(2, '0')}`, '#ffe4a4', 2.8, true);
-    label.position.set(lock.innerX + 0.5, APRON + 1.3, low - 1.4);
+    label.position.set(lock.outerX + 0.5, APRON + 1.3, low - 1.4);
     this.solidTarget.add(label);
   }
 
@@ -463,8 +451,8 @@ export class DrydockRenderer {
 
   private shipStand(x: number, z: number): void {
     this.box(x, FLOOR + 0.06, z, 0.62, 0.12, 0.65, 0xb88b25, 0.5);
-    for (const side of [-1, 1]) this.beam(new THREE.Vector3(x, FLOOR + 0.12, z + side * 0.27), new THREE.Vector3(x, -0.48, z), 0.065);
-    this.box(x, -0.48, z, 0.4, 0.08, 0.28, 0x4d4536);
+    for (const side of [-1, 1]) this.beam(new THREE.Vector3(x, FLOOR + 0.12, z + side * 0.27), new THREE.Vector3(x, HULL_BILGE_Y - 0.04, z), 0.065);
+    this.box(x, HULL_BILGE_Y - 0.04, z, 0.4, 0.08, 0.28, 0x4d4536);
   }
 
   dispose(): void {

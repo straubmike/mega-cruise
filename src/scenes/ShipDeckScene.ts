@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomType } from '@/config/rooms';
-import { DeckManager, GridRect, StairMode, WallEdge } from '@/core/DeckManager';
+import { DeckManager, GridRect, SavedWallSegment, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
 import { isCrewCabinTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
@@ -11,7 +11,8 @@ import { ShipRenderer, HighlightCell, PlacementPreview } from '@/systems/ShipRen
 import { ShipAgents } from '@/systems/ShipAgents';
 import { OceanRenderer } from '@/systems/OceanRenderer';
 import { EnvironmentLighting } from '@/systems/EnvironmentLighting';
-import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { createDrydockLayout } from '@/systems/DrydockLayout';
+import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
 
@@ -35,6 +36,7 @@ export class ShipDeckScene {
   private toolMode: HudToolMode = 'select';
   private buildRoomType: RoomTypeId = 'bunk';
   private stairMode: StairMode = 'column';
+  private wallStyle: WallStyle = 'solid';
   private placementRotation: PlacementRotation = 0;
   private zoneTurns = 0;
   private zoneDragStart: { x: number; y: number } | null = null;
@@ -49,7 +51,7 @@ export class ShipDeckScene {
     width: number;
     height: number;
     rooms: { typeId: RoomTypeId; rotation: PlacementRotation; cells: { dx: number; dy: number; rotation?: PlacementRotation }[] }[];
-    walls: { dx: number; dy: number; edge: WallEdge }[];
+    walls: { dx: number; dy: number; edge: WallEdge; style?: WallStyle }[];
     doors: { dx: number; dy: number; edge: WallEdge }[];
   } | null = null;
   /** Active drag box while the Copy tool is highlighting zones. */
@@ -58,6 +60,7 @@ export class ShipDeckScene {
 
   private roomRedrawAccum = 0;
   private inDrydock = true;
+  private shipOffsetX = 0;
   private keyAbort: AbortController | null = null;
   private inputAbort = new AbortController();
 
@@ -96,8 +99,8 @@ export class ShipDeckScene {
         this.deckManager.exportAllStairs().map(({ x, y, z }) => ({ x, y, z })),
       onSaveRequested: () => this.scheduleSave(),
       onClearLayout: () => {
-        // Full redesign wipe: player walls/doors/stairs gone; no auto bulkheads on the blank slate.
-        this.deckManager.clearAllWallsAndDoors();
+        // Commissioning clears the interior while retaining the new ship's bow glazing.
+        this.deckManager.clearAllWallsAndDoors(true);
         this.deckManager.clearAllRoomCellTags();
         this.deckManager.setActiveDeck(0);
         this.updateActiveDeck();
@@ -122,12 +125,13 @@ export class ShipDeckScene {
       onDeckUp: () => this.stepDeck(1),
       onDeckDown: () => this.stepDeck(-1),
       onSelectDeck: (z) => this.selectDeck(z),
-      onSelectTool: (mode, roomType, stairMode) => {
+      onSelectTool: (mode, roomType, stairMode, wallStyle) => {
         if (mode !== this.toolMode || roomType && roomType !== this.buildRoomType) this.placementRotation = 0;
         this.zoneDragStart = this.zoneDragEnd = null;
         this.toolMode = mode;
         if (roomType) this.buildRoomType = roomType;
         if (stairMode) this.stairMode = stairMode;
+        if (wallStyle) this.wallStyle = wallStyle;
         this.cancelWallPlacement();
         this.cancelDemolishDrag();
         if (mode !== 'copy') {
@@ -181,6 +185,7 @@ export class ShipDeckScene {
     }, options);
     window.addEventListener('pagehide', () => this.saveNow(), options);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.saveNow(); }, options);
+    this.scheduleSave();
   }
 
   private pointer(event: PointerEvent): GridPointer {
@@ -202,6 +207,7 @@ export class ShipDeckScene {
     const snap = this.sim.getSnapshot();
     if (this.inDrydock !== (snap.phase === 'drydock')) {
       this.inDrydock = snap.phase === 'drydock';
+      this.syncShipPosition();
       this.zoneDragStart = this.zoneDragEnd = null;
       this.refreshRoomLabelFocus();
       this.redrawHover();
@@ -209,7 +215,7 @@ export class ShipDeckScene {
     this.lighting.update(dt, snap);
     this.agents.update(dt, snap, this.deckManager.getActiveDeck(), this.deckManager.getWidth(), this.deckManager.getHeight(),
       (sx, sy, tx, ty, z) => this.deckManager.findTilePath(sx, sy, tx, ty, z));
-    this.ocean.update(dt, snap, this.deckManager.getWidth(), this.deckManager.getHeight());
+    this.ocean.update(dt, snap, this.deckManager.getWidth(0), this.deckManager.getHeight());
     this.roomRedrawAccum += dt;
     if (this.roomRedrawAccum >= 0.25) {
       this.roomRedrawAccum = 0;
@@ -231,7 +237,7 @@ export class ShipDeckScene {
   }
 
   private centerGrid(reset = false): void {
-    this.cameraController.frame(this.deckManager.getWidth(), this.deckManager.getHeight(), deckElevation(this.deckManager.getActiveDeck()), reset);
+    this.cameraController.frame(this.deckManager.getWidth(0), this.deckManager.getHeight(), deckElevation(this.deckManager.getActiveDeck()), reset);
   }
 
   private updateActiveDeck(): void {
@@ -370,7 +376,7 @@ export class ShipDeckScene {
             rotation: ((cell.rotation + 1) % 4) as PlacementRotation,
           }) })),
         })),
-        walls: clip.walls.map((wall) => ({ ...rotateCell(wall), edge: ((wall.edge + 1) % 4) as WallEdge })),
+        walls: clip.walls.map((wall) => ({ ...rotateCell(wall), edge: ((wall.edge + 1) % 4) as WallEdge, ...(wall.style ? { style: wall.style } : {}) })),
         doors: clip.doors.map((door) => ({ ...rotateCell(door), edge: ((door.edge + 1) % 4) as WallEdge })),
       };
       this.hud.showToast(`Rotated copied rooms · ${this.clipboard.width}×${this.clipboard.height} · R to rotate`, 'ok');
@@ -396,6 +402,7 @@ export class ShipDeckScene {
           walls: this.deckManager.exportAllWalls(),
           doors: this.deckManager.exportAllDoors(),
           stairs: this.deckManager.exportAllStairs(),
+          bowGlazingVersion: 1,
         };
         window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
       } catch {
@@ -410,16 +417,17 @@ export class ShipDeckScene {
       if (!raw) return;
       const parsed = JSON.parse(raw) as {
         sim?: Record<string, unknown>;
-        walls?: { x: number; y: number; edge: WallEdge; z: number }[];
+        walls?: SavedWallSegment[];
         doors?: { x: number; y: number; edge: WallEdge; z: number }[];
         stairs?: { x: number; y: number; z: number; graphic: 'column' | 'up_down' | 'up' | 'down' }[];
+        bowGlazingVersion?: number;
       };
       if (!parsed?.sim || !Array.isArray(parsed.walls)) return;
       this.isHydratingSave = true;
       const w = Number(parsed.sim.hullWidth ?? STARTING_FOOTPRINT.width);
       const h = Number(parsed.sim.hullHeight ?? STARTING_FOOTPRINT.height);
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
-      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? []);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1);
       this.sim.importSaveData(parsed.sim);
     } catch {
       // Ignore corrupt save and start fresh
@@ -444,10 +452,22 @@ export class ShipDeckScene {
 
 
   private redraw(): void {
+    this.syncShipPosition();
     this.syncDeckManagerRoomTypes(this.sim.getSnapshot().rooms);
     this.renderer.redraw(this.deckManager, this.sim.getSnapshot());
     this.redrawOverlay(); this.redrawSelection(); this.redrawHover();
     this.refreshRoomLabelFocus();
+  }
+
+  /** Move the vessel, its people, and the camera together; build/save coordinates stay local. */
+  private syncShipPosition(): void {
+    const x = this.sim.getSnapshot().phase === 'drydock'
+      ? createDrydockLayout(this.deckManager.getWidth(0), this.deckManager.getHeight()).shipOffsetX : 0;
+    if (x === this.shipOffsetX) return;
+    this.shipOffsetX = x;
+    this.renderer.root.position.x = x;
+    this.agents.root.position.x = x;
+    this.cameraController.setWorldOffset(x);
   }
 
   private redrawRooms(_force = false): void {
@@ -487,13 +507,15 @@ export class ShipDeckScene {
     }
     if (this.toolMode === 'wall' || this.toolMode === 'door') {
       const segments = this.toolMode === 'wall' ? this.getWallPreviewSegments() : [];
-      this.renderer.highlight([], segments.length ? segments : this.hoveredEdge ? [this.hoveredEdge] : [], this.toolMode === 'door');
+      const edges = segments.length ? segments : this.hoveredEdge ? [this.hoveredEdge] : [];
+      this.renderer.highlight([], edges.map((edge) => ({ ...edge, style: this.wallStyle })), this.toolMode === 'door');
       return;
     }
     // Clear tool: ghost the targeted wall/door section (esp. shared walls between adjacent rooms).
     if (this.toolMode === 'demolish') {
       const cells: HighlightCell[] = [];
-      const walls = this.hoveredEdge ? [this.hoveredEdge] : [];
+      const walls = this.hoveredEdge ? [{ ...this.hoveredEdge,
+        style: this.deckManager.getWallStyle(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge) ?? 'solid' }] : [];
       if (!this.hoveredEdge && this.hoveredCell) {
         cells.push({ ...this.hoveredCell, color: 0xf27765 });
       }
@@ -524,7 +546,7 @@ export class ShipDeckScene {
         if (skipAccess) continue;
         cells.push({ ...cell, color: invalid ? 0xe57373 : 0x6bcf8e });
       }
-      const edgeAtAnchor = (edge: { dx: number; dy: number; edge: WallEdge }) => ({ x: anchor.x + edge.dx, y: anchor.y + edge.dy, edge: edge.edge });
+      const edgeAtAnchor = (edge: { dx: number; dy: number; edge: WallEdge; style?: WallStyle }) => ({ x: anchor.x + edge.dx, y: anchor.y + edge.dy, edge: edge.edge, style: edge.style });
       this.renderer.highlight(cells, clip.walls.map(edgeAtAnchor), false, invalid ? [] : placements, clip.doors.map(edgeAtAnchor));
       return;
     }
@@ -1009,7 +1031,7 @@ export class ShipDeckScene {
       walls: this.deckManager
         .getWallSegments(z)
         .filter((s) => inBox(s.x, s.y))
-        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge })),
+        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge, ...(s.style ? { style: s.style } : {}) })),
       doors: this.deckManager
         .getDoorSegments(z)
         .filter((s) => inBox(s.x, s.y))
@@ -1125,7 +1147,7 @@ export class ShipDeckScene {
       const x = anchor.x + w.dx;
       const y = anchor.y + w.dy;
       if (x < 0 || y < 0 || x >= width || y >= height) continue;
-      this.deckManager.addWall(x, y, w.edge, z);
+      this.deckManager.addWall(x, y, w.edge, z, w.style);
     }
     for (const d of clip.doors) {
       const x = anchor.x + d.dx;
@@ -1170,12 +1192,12 @@ export class ShipDeckScene {
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
     );
-    if (segs.length === 1) {
+    if (segs.length === 1 && this.deckManager.getWallStyle(segs[0].x, segs[0].y, segs[0].edge) === this.wallStyle) {
       // Clicking the same single edge twice toggles (lets you punch doorways or erase a wall!)
       this.deckManager.toggleWall(segs[0].x, segs[0].y, segs[0].edge);
     } else {
       for (const seg of segs) {
-        this.deckManager.addWall(seg.x, seg.y, seg.edge);
+        this.deckManager.addWall(seg.x, seg.y, seg.edge, this.deckManager.getActiveDeck(), this.wallStyle);
       }
     }
     this.wallStart = null;
@@ -1198,8 +1220,9 @@ export class ShipDeckScene {
 
   private updateHover(pointer: GridPointer): void {
     const elevation = deckElevation(this.deckManager.getActiveDeck());
+    const originX = this.shipOffsetX + deckOffsetX(this.deckManager.getActiveDeck());
     const cell = GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
-      this.deckManager.getWidth(), this.deckManager.getHeight(), elevation);
+      this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX);
     if (!cell) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
@@ -1207,6 +1230,7 @@ export class ShipDeckScene {
     let nextEdge: { x: number; y: number; edge: WallEdge } | null = null;
     if (this.toolMode === 'wall' || this.toolMode === 'door' || this.toolMode === 'demolish') {
       const point = GridInteraction.worldPoint(pointer, this.cameraController.camera, this.canvas, elevation)!;
+      point.x -= originX;
       const nearest = GridInteraction.nearestEdge(cell, point);
       const hasWall = this.deckManager.hasWall(cell.x, cell.y, nearest.edge) || this.deckManager.hasDoor(cell.x, cell.y, nearest.edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));
@@ -1224,7 +1248,6 @@ export class ShipDeckScene {
   }
 
   private syncDeckManagerRoomTypes(rooms: readonly { typeId: RoomTypeId; z: number; cells: { x: number; y: number }[] }[]): void {
-    const w = this.deckManager.getWidth();
     const h = this.deckManager.getHeight();
     const decks = this.deckManager.getDeckCount();
     const toDeckRoomType = (typeId: RoomTypeId): RoomType => {
@@ -1238,6 +1261,7 @@ export class ShipDeckScene {
     };
 
     for (let z = 0; z < decks; z++) {
+      const w = this.deckManager.getWidth(z);
       for (let x = 0; x < w; x++) {
         for (let y = 0; y < h; y++) {
           const prev = this.deckManager.getCell(x, y, z);
@@ -1249,7 +1273,7 @@ export class ShipDeckScene {
       if (room.z >= decks) continue;
       const rt = toDeckRoomType(room.typeId);
       for (const c of room.cells) {
-        if (c.x < w && c.y < h) {
+        if (c.x < this.deckManager.getWidth(room.z) && c.y < h) {
           const prev = this.deckManager.getCell(c.x, c.y, room.z) ?? {};
           this.deckManager.setCell(c.x, c.y, { ...prev, roomType: rt }, room.z);
         }

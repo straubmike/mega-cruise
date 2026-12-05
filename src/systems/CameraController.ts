@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bowLength } from '@/systems/ShipHull';
 
 const HOME_AZIMUTH = Math.PI * 3 / 4;
 const HOME_POLAR = THREE.MathUtils.degToRad(68);
@@ -15,6 +16,7 @@ export class CameraController {
   private span = 13;
   private targetY = 0;
   private deckY = 0.9;
+  private worldOffsetX = 0;
   private width = 1;
   private height = 1;
   private right = new THREE.Vector3();
@@ -60,13 +62,14 @@ export class CameraController {
   }
 
   frame(width: number, height: number, elevation: number, reset = false): void {
-    // Include the workshop and the repair floor around the hull at the home view.
-    this.span = Math.max(22, (width + height) * 1.3);
+    // Frame the complete vessel, including its extended prow and rounded stern.
+    const bowTip = width + bowLength(height);
+    this.span = Math.max(22, bowTip + 1.85 + height);
     this.deckY = elevation;
     // Aim below the deck to include its hull supports and the repair floor.
     // Follow upper decks at the same rate as the existing deck transitions.
     this.targetY = (elevation - 0.9) * 0.75;
-    this.target.set((width - 1) / 2, this.targetY, (height - 1) / 2);
+    this.target.set((bowTip - 1.85) / 2 + this.worldOffsetX, this.targetY, (height - 1) / 2);
     if (reset) {
       this.azimuth = HOME_AZIMUTH;
       this.polar = HOME_POLAR;
@@ -82,6 +85,12 @@ export class CameraController {
   setDeck(elevation: number): void {
     this.targetY += (elevation - this.deckY) * 0.75;
     this.deckY = elevation;
+  }
+
+  setWorldOffset(x: number): void {
+    this.target.x += x - this.worldOffsetX;
+    this.worldOffsetX = x;
+    this.sync();
   }
 
   resize(width: number, height: number): void {
