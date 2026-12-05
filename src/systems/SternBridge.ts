@@ -1,14 +1,18 @@
 import * as THREE from 'three';
-import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_HEIGHT, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 
-/** The bridge is mounted directly on the top deck's stern apron. */
+/** The bridge sits one level above the top deck, supported only by that deck's stern apron. */
 export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, height: number, deckCount: number): THREE.Group {
   const bridge = new THREE.Group();
   bridge.name = 'stern-bridge';
   const topDeck = deckCount - 1;
-  bridge.position.set(deckOffsetX(topDeck) - 1.05, deckElevation(topDeck), (height - 1) / 2);
+  bridge.position.set(deckOffsetX(topDeck) - 1.05, deckElevation(deckCount), (height - 1) / 2);
   parent.add(bridge);
   const depth = Math.max(1.7, height * 0.45);
+  const support = assets.box(bridge, 0, -DECK_HEIGHT / 2, 0, 0.82, DECK_HEIGHT, depth * 0.88, 0xe4e4d5);
+  support.name = 'stern-bridge-support';
+  for (const side of [-1, 1]) assets.box(bridge, 0, -DECK_HEIGHT + 0.65,
+    side * (depth * 0.44 + 0.015), 0.44, 0.3, 0.025, 0x386d7c, 0.25);
   assets.box(bridge, 0, -0.055, 0, 1.22, 0.11, depth + 0.3, 0xc4ae87);
   const cabin = assets.box(bridge, 0, 0.31, 0, 0.92, 0.62, depth, 0xecebdd);
   cabin.name = 'stern-bridge-cabin';

@@ -59,10 +59,12 @@ export class Game {
     this.resizeObserver.observe(container);
     const options = { signal: this.abort.signal };
     canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); this.contextLost = true; }, options);
-    canvas.addEventListener('webglcontextrestored', () => { this.contextLost = false; this.previousTime = 0; }, options);
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.gameScene.resetOcean(); this.contextLost = false; this.previousTime = 0;
+    }, options);
     document.addEventListener('visibilitychange', () => { this.previousTime = 0; }, options);
     this.gameScene.update(0);
-    this.renderer.render(this.scene, this.camera.camera);
+    this.renderFrame();
     this.renderer.setAnimationLoop(this.frame);
     (window as unknown as { og?: { ready?: () => void } }).og?.ready?.();
   }
@@ -72,8 +74,20 @@ export class Game {
     const dt = this.previousTime ? Math.min((time - this.previousTime) / 1000, 0.1) : 0;
     this.previousTime = time;
     this.gameScene.update(dt);
-    this.renderer.render(this.scene, this.camera.camera);
+    this.renderFrame();
   };
+
+  private renderFrame(): void {
+    // All three views share one transform update; offscreen captures do not animate the world.
+    this.scene.updateMatrixWorld();
+    this.scene.matrixWorldAutoUpdate = false;
+    try {
+      this.gameScene.prepareOcean(this.renderer);
+      this.renderer.render(this.scene, this.camera.camera);
+    } finally {
+      this.scene.matrixWorldAutoUpdate = true;
+    }
+  }
 
   destroy(): void {
     if (this.destroyed) return;
