@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { isSlantedWall, isTintedWall, WallSegment, WallStyle } from '@/core/DeckManager';
-import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_CLEAR_HEIGHT, SLANTED_WINDOW_RAKE, ThreeAssets } from '@/systems/ThreeAssets';
 
 export interface PanelEnds { left: boolean; right: boolean }
-export const WINDOW_TOP_Y = 0.7;
+export const WINDOW_TOP_Y = DECK_CLEAR_HEIGHT;
 export const WINDOW_BASE_Y = 0.04;
 // Crop the existing slope at the requested height, retaining its original angle.
-export const WINDOW_RAKE = (WINDOW_TOP_Y - WINDOW_BASE_Y) / (DECK_HEIGHT - 0.08);
+export const WINDOW_RAKE = SLANTED_WINDOW_RAKE;
 
 /** Local panel X runs clockwise around its cell; only exposed run ends need caps. */
 export function slantedPanelEnds(segment: WallSegment, slantedKeys: Set<string>): PanelEnds {

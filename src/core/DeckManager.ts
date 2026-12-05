@@ -129,12 +129,12 @@ export class DeckManager {
     this.walls.push(new Map());
     this.doors.push(new Map());
     this.stairs.push(new Map());
-    this.refreshBowWindows(true);
+    this.refreshBowWindows();
     return this.decks.length - 1;
   }
 
   /** Move factory bow glazing when lower decks lengthen, without touching player panels. */
-  private refreshBowWindows(addedDeck = false): void {
+  private refreshBowWindows(): void {
     for (let z = 0; z < this.decks.length; z++) {
       const panels = this.getWallSegments(z).filter((s) => s.bowWindow);
       for (const panel of panels) {
@@ -142,12 +142,11 @@ export class DeckManager {
         const x = this.getWidth(z) - 1;
         if (panel.y < this.getHeight() && !this.hasBarrier(x, panel.y, 1, z)) {
           this.walls[z].set(this.wallKey(x, panel.y, 1), {
-            style: addedDeck ? this.defaultBowStyle(z) : panel.style ?? this.defaultBowStyle(z), bowWindow: true,
+            style: panel.style ?? this.defaultBowStyle(z), bowWindow: true,
           });
         }
       }
     }
-    if (addedDeck) for (let z = 0; z < this.decks.length; z++) this.addBowWindows(z);
   }
 
   private defaultBowStyle(z: number): WallStyle {

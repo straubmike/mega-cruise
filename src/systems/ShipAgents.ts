@@ -7,7 +7,7 @@ import {
   isPassengerAccessibleRoom,
 } from '@/sim/staffing';
 import { RoomInstance, SimSnapshot, StaffMember, StaffRole } from '@/sim/types';
-import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 
 export type TilePathFinder = (
   sx: number,
@@ -191,7 +191,7 @@ export class ShipAgents {
     if (this.boxCount > 2038 || this.headCount >= 512) return;
     const target = path[0];
     const yaw = target ? Math.atan2(target.x - x, target.y - z) : 0;
-    this.local.position.set(x, deckElevation(deck) + 0.025, z);
+    this.local.position.set(x + deckOffsetX(deck), deckElevation(deck) + 0.025, z);
     this.local.rotation.set(0, yaw, 0);
     this.local.scale.setScalar(1);
     this.local.updateMatrix();
@@ -222,6 +222,7 @@ export class ShipAgents {
     if (this.pops.length >= 14) return;
     const sprite = this.assets.label(text, color, 0.95);
     const y = deckElevation(this.activeDeck) + 1.0;
+    x += deckOffsetX(this.activeDeck);
     sprite.position.set(x, y, z);
     this.root.add(sprite);
     this.pops.push({ sprite, age: 0, x, y, z });

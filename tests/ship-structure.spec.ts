@@ -2,15 +2,20 @@ import { test, expect } from '@playwright/test';
 import * as THREE from 'three';
 import { DeckManager, WallSegment, WallStyle } from '@/core/DeckManager';
 import { GameSim } from '@/sim/GameSim';
-import { ThreeAssets, DECK_HEIGHT, deckElevation } from '@/systems/ThreeAssets';
+import { ThreeAssets, DECK_CLEAR_HEIGHT, DECK_HEIGHT, DECK_PLATE_THICKNESS, deckElevation, deckOffsetX } from '@/systems/ThreeAssets';
 import { buildSternBridge } from '@/systems/SternBridge';
 import { slantedPanelEnds, WallPanels, WINDOW_BASE_Y, WINDOW_RAKE, WINDOW_TOP_Y } from '@/systems/WallPanels';
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
 import { bowLength, cabinWallOutline, HULL_BILGE_Y, HULL_KEEL_Y, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
+import { BOARDING_WIDTH, buildBoardingRamp, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
+import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
 import { VESSEL_CLASSES } from '@/sim/data/vessels';
 import { createDrydockLayout } from '@/systems/DrydockLayout';
 import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
+import { RoomModels } from '@/systems/RoomModels';
+import { ROOM_CATALOG } from '@/sim/data/catalog';
+import { RoomTypeId } from '@/sim/types';
 
 test('adding decks preserves full top-deck length and usable rooms on extended lower bows', () => {
   const deck = new DeckManager(10, 6, 1);
@@ -29,18 +34,21 @@ test('adding decks preserves full top-deck length and usable rooms on extended l
   expect(deck.planStairPlacement('up', 10, 3, 1)).toBeNull();
 });
 
-test('every new ship starts with tinted top-deck glass and every added lower bow row gets slanted tint', () => {
+test('added decks stay empty and preserve existing bow glazing choices and deletions', () => {
   const deck = new DeckManager(10, 6, 1);
   expect(deck.getWallSegments(0)).toHaveLength(6);
   expect(deck.getWallSegments(0).every((panel) => panel.style === 'tinted_glass' && panel.bowWindow)).toBe(true);
+  deck.toggleWall(9, 2, 1, 0);
   for (let count = 2; count <= 6; count++) {
     deck.addDeck();
     for (let z = 0; z < count; z++) {
       const bow = deck.getWallSegments(z).filter((panel) => panel.bowWindow);
-      expect(bow).toHaveLength(6);
+      expect(bow).toHaveLength(z === 0 ? 5 : 0);
       expect(bow.every((panel) => panel.x === deck.getWidth(z) - 1 && panel.edge === 1 &&
-        panel.style === (z === count - 1 ? 'tinted_glass' : 'slanted_tinted_glass'))).toBe(true);
+        panel.style === 'tinted_glass')).toBe(true);
+      if (z > 0) expect(deck.getWallSegments(z)).toEqual([]);
     }
+    expect(deck.hasWall(deck.getWidth(0) - 1, 2, 1, 0)).toBe(false);
   }
 });
 
@@ -58,16 +66,15 @@ test('updated bow defaults preserve player walls and saved window deletions', ()
 test('automatic bow glazing moves with lower decks and survives widening, save/load, and deletion', () => {
   const deck = new DeckManager(10, 6, 1);
   deck.addDeck();
-  expect(deck.getWallSegments(1)).toHaveLength(6);
-  expect(deck.getWallSegments(1).every((s) => s.x === 9 && s.edge === 1 && s.style === 'tinted_glass')).toBe(true);
-  deck.addWall(9, 0, 1, 1, 'slanted_tinted_glass');
+  expect(deck.getWallSegments(1)).toEqual([]);
+  deck.addWall(9, 0, 1, 1, 'slanted_tinted_glass', true);
+  deck.addWall(9, 2, 1, 1, 'tinted_glass', true);
   deck.addWall(4, 2, 0, 1, 'glass');
   deck.toggleWall(9, 2, 1, 1);
   deck.addDeck();
   expect(deck.getWallStyle(10, 0, 1, 1)).toBe('slanted_tinted_glass');
   expect(deck.getWallStyle(9, 0, 1, 1)).toBeNull();
-  expect(deck.hasWall(10, 2, 1, 1)).toBe(true); // A newly added bow row starts glazed.
-  deck.toggleWall(10, 2, 1, 1); // Deleting from the current row survives resize and reload.
+  expect(deck.hasWall(10, 2, 1, 1)).toBe(false); // Adding a deck never restores deleted glazing.
   expect(deck.getWallStyle(4, 2, 0, 1)).toBe('glass');
   deck.resizeFootprint(12, 7);
   expect(deck.getWallStyle(12, 6, 1, 1)).toBe('slanted_tinted_glass');
@@ -234,7 +241,7 @@ test('glass stops at the marked low height, preserves its slope, and has no inte
       expect(new THREE.Box3().setFromObject(group).max.y).toBeLessThanOrEqual(0.73);
       const slanted = style.startsWith('slanted');
       expect(bounds.min.z).toBeCloseTo(slanted ? -WINDOW_RAKE : 0);
-      if (slanted) expect((WINDOW_TOP_Y - WINDOW_BASE_Y) / -bounds.min.z).toBeCloseTo(DECK_HEIGHT - 0.08);
+      if (slanted) expect((WINDOW_TOP_Y - WINDOW_BASE_Y) / -bounds.min.z).toBeCloseTo(1.27);
       const material = style.includes('tinted') ? panels.tintedGlass : panels.glass;
       expect(pane.material).toBe(material);
       expect(material.depthWrite).toBe(false);
@@ -311,10 +318,10 @@ test('slanted glass runs keep cropped transparent end pieces only at exposed end
   } finally { panels.dispose(); assets.dispose(); }
 });
 
-test('tinted bow panels retain their finish, automatic placement, and end enclosure through save/load and growth', () => {
+test('existing tinted bow panels retain their finish and end enclosure through save/load and growth', () => {
   const deck = new DeckManager(10, 6, 1);
   deck.addDeck();
-  for (let y = 0; y < 6; y++) deck.addWall(9, y, 1, 1, 'slanted_tinted_glass');
+  for (let y = 0; y < 6; y++) deck.addWall(9, y, 1, 1, 'slanted_tinted_glass', true);
   deck.addWall(2, 2, 0, 0, 'tinted_glass');
   const restored = new DeckManager(1, 1, 1);
   restored.importAllWalls(10, 6, 2, deck.exportAllWalls());
@@ -341,7 +348,122 @@ test('closed lower decks have a clear interior behind front glazing with no soli
   } finally { geometry.dispose(); material.dispose(); }
 });
 
-test('stern bridge stays one level above the highest deck with supports down to the starter deck', () => {
+test('every upper deck plate sits at the existing low wall height without raising the walls', () => {
+  const assets = new ThreeAssets(), panels = new WallPanels(assets);
+  try {
+    for (const style of ['solid', 'glass', 'tinted_glass'] as const) {
+      const wall = new THREE.Group();
+      panels.build(wall, style);
+      const bounds = new THREE.Box3().setFromObject(wall);
+      expect(bounds.max.y).toBeLessThan(0.75);
+      for (let z = 1; z <= 6; z++) {
+        const underside = deckElevation(z) - DECK_PLATE_THICKNESS;
+        expect(underside - deckElevation(z - 1)).toBeCloseTo(DECK_CLEAR_HEIGHT);
+        expect(underside).toBeLessThanOrEqual(deckElevation(z - 1) + bounds.max.y + 1e-6);
+      }
+      assets.clear(wall);
+    }
+  } finally { panels.dispose(); assets.dispose(); }
+});
+
+test('glass removes only its adjacent rail span in every direction; solid walls leave rails intact', () => {
+  for (const style of ['solid', 'window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as const) {
+    for (const edge of [0, 1, 2, 3] as const) {
+      const wall = { x: 3, y: 3, edge, style }, horizontal = edge % 2 === 0;
+      const offset = edge === 0 || edge === 3 ? -0.72 : 0.72;
+      const from = horizontal ? new THREE.Vector2(1, 3 + offset) : new THREE.Vector2(3 + offset, 1);
+      const to = horizontal ? new THREE.Vector2(5, 3 + offset) : new THREE.Vector2(3 + offset, 5);
+      const segments = visibleRailSegments(from, to, glazingRailGaps([wall]));
+      expect(segments).toHaveLength(style === 'solid' ? 1 : 2);
+      if (style !== 'solid' && !style.startsWith('slanted')) {
+        expect(horizontal ? segments[0][1].x : segments[0][1].y).toBeCloseTo(2.5);
+        expect(horizontal ? segments[1][0].x : segments[1][0].y).toBeCloseTo(3.5);
+      }
+    }
+  }
+});
+
+test('upper decks slide forward to meet lower slanted window tops without changing cell scale', () => {
+  const assets = new ThreeAssets(), panels = new WallPanels(assets), deck = new DeckManager(10, 6, 6);
+  try {
+    for (let z = 1; z < 6; z++) {
+      const pane = new THREE.Group();
+      pane.position.set(deck.getWidth(z - 1) - 0.5 + deckOffsetX(z - 1), deckElevation(z - 1), 2);
+      pane.rotation.y = Math.PI / 2;
+      panels.build(pane, 'slanted_glass');
+      pane.updateMatrixWorld(true);
+      const bounds = new THREE.Box3().setFromObject(pane.getObjectByName('window-pane')!);
+      const upperFront = deck.getWidth(z) - 0.5 + deckOffsetX(z);
+      expect(upperFront).toBeCloseTo(bounds.min.x);
+      expect(deckElevation(z) - DECK_PLATE_THICKNESS).toBeCloseTo(bounds.max.y);
+      expect(pane.scale.toArray()).toEqual([1, 1, 1]);
+      assets.clear(pane);
+    }
+  } finally { panels.dispose(); assets.dispose(); }
+});
+
+test('slanted window end pieces replace the side rail along their full inward return', () => {
+  for (const style of ['slanted_glass', 'slanted_tinted_glass'] as const) {
+    const gaps = glazingRailGaps(Array.from({ length: 6 }, (_, y) => ({ x: 9, y, edge: 1 as const, style })));
+    for (const z of [-0.72, 5.72]) {
+      const segments = visibleRailSegments(new THREE.Vector2(7, z), new THREE.Vector2(9.5, z), gaps);
+      expect(segments).toHaveLength(1);
+      expect(segments[0][1].x).toBeCloseTo(8.5);
+    }
+  }
+});
+
+test('room furniture fits below the next deck while cell placement and parent scale stay unchanged', () => {
+  const assets = new ThreeAssets(), models = new RoomModels(assets);
+  try {
+    for (const type of Object.keys(ROOM_CATALOG) as RoomTypeId[]) {
+      for (const rotation of [0, 1, 2, 3] as const) {
+        const parent = new THREE.Group();
+        parent.position.set(deckOffsetX(2), deckElevation(2), 0);
+        models.build(type, parent, 3, 2, rotation);
+        const furniture = parent.children[0];
+        expect(furniture.position.toArray()).toEqual([3, 0, 2]);
+        expect(parent.scale.toArray()).toEqual([1, 1, 1]);
+        if (furniture.children.length) {
+          parent.updateMatrixWorld(true);
+          const bounds = new THREE.Box3().setFromObject(furniture);
+          expect(bounds.max.y - deckElevation(2)).toBeLessThanOrEqual(DECK_CLEAR_HEIGHT - 0.019);
+          expect(furniture.scale.x).toBeLessThanOrEqual(0.85);
+          expect(furniture.scale.y).toBe(furniture.scale.x);
+          expect(furniture.scale.z).toBe(furniture.scale.x);
+        }
+        assets.clear(parent);
+      }
+    }
+  } finally { assets.dispose(); }
+});
+
+test('boarding ramps meet the quay and deck at full tile width with continuous handrails', () => {
+  const assets = new ThreeAssets();
+  try {
+    for (const [shoreZ, shoreY] of [[-5.9, 2.435], [-2.8, 0.683]]) {
+      const ramp = buildBoardingRamp(new THREE.Group(), assets, 5, shoreZ, shoreY);
+      ramp.updateMatrixWorld(true);
+      for (const t of [0.001, 0.25, 0.5, 0.75, 0.999]) {
+        const z = THREE.MathUtils.lerp(shoreZ, SHIP_RAIL_Z, t);
+        const y = THREE.MathUtils.lerp(shoreY, deckElevation(0), t);
+        for (const dx of [-BOARDING_WIDTH / 2 + 0.01, 0, BOARDING_WIDTH / 2 - 0.01]) {
+          const hit = new THREE.Raycaster(new THREE.Vector3(5 + dx, 4, z), new THREE.Vector3(0, -1, 0)).intersectObject(ramp)
+            .find(({ object }) => ((object as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex() === 0xc1c8be);
+          expect(hit).toBeTruthy();
+          expect(hit!.point.y).toBeCloseTo(y, 3);
+        }
+      }
+      for (const dx of [-0.5, 0.5]) {
+        const hit = new THREE.Raycaster(new THREE.Vector3(5 + dx, 3, SHIP_RAIL_Z), new THREE.Vector3(0, -1, 0)).intersectObject(ramp)[0];
+        expect(hit.point.y).toBeCloseTo(deckElevation(0) + 0.38, 1);
+      }
+      assets.clear(ramp);
+    }
+  } finally { assets.dispose(); }
+});
+
+test('stern bridge sits only on the top deck and never extends through the lower decks', () => {
   const assets = new ThreeAssets();
   const deck = new DeckManager(10, 6, 1);
   try {
@@ -350,15 +472,14 @@ test('stern bridge stays one level above the highest deck with supports down to 
       const bridge = buildSternBridge(parent, assets, deck.getHeight(), deck.getDeckCount());
       parent.updateMatrixWorld(true);
       const cabin = new THREE.Box3().setFromObject(bridge.getObjectByName('stern-bridge-cabin')!);
-      const support = new THREE.Box3().setFromObject(bridge.getObjectByName('stern-bridge-support')!);
-      expect(cabin.min.y - deckElevation(count - 1)).toBeCloseTo(DECK_HEIGHT);
-      expect(support.min.y).toBeCloseTo(deckElevation(0));
-      expect(support.max.y).toBeCloseTo(cabin.min.y);
-      expect(cabin.max.x).toBeLessThan(-0.5); // Stays on the stern apron, clear of build cells.
-      for (let z = 0; z < count; z++) {
-        deck.setActiveDeck(z);
-        expect(bridge.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(deckElevation(count));
-      }
+      const bounds = new THREE.Box3().setFromObject(bridge);
+      const topDeck = count - 1;
+      expect(cabin.min.y).toBeCloseTo(deckElevation(topDeck));
+      expect(bridge.position.x).toBeCloseTo(deckOffsetX(topDeck) - 1.05);
+      expect(bridge.getObjectByName('stern-bridge-support')).toBeUndefined();
+      expect(bounds.min.y).toBeGreaterThan(deckElevation(topDeck) - DECK_PLATE_THICKNESS);
+      expect(cabin.max.x).toBeLessThan(deckOffsetX(topDeck) - 0.5); // Clear of top-deck build cells.
+      if (topDeck > 0) expect(bounds.min.y).toBeGreaterThan(deckElevation(topDeck - 1) + DECK_CLEAR_HEIGHT);
       assets.clear(parent);
       if (count < 6) deck.addDeck();
     }

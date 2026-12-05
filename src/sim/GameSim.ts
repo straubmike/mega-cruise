@@ -1828,7 +1828,7 @@ export class GameSim {
     this.funds -= deckCost;
     this.deckCount += 1;
     this.deckCallbacks.onAddDeck();
-    this.pushLog(`Added Deck ${this.deckCount} with tinted bow glass; extended lower decks with slanted tinted windows (-$${deckCost})!`, 'good');
+    this.pushLog(`Added Deck ${this.deckCount} with an open layout; extended lower decks by one bow row (-$${deckCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };

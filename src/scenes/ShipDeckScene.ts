@@ -12,7 +12,7 @@ import { ShipAgents } from '@/systems/ShipAgents';
 import { OceanRenderer } from '@/systems/OceanRenderer';
 import { EnvironmentLighting } from '@/systems/EnvironmentLighting';
 import { createDrydockLayout } from '@/systems/DrydockLayout';
-import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
 
@@ -1220,8 +1220,9 @@ export class ShipDeckScene {
 
   private updateHover(pointer: GridPointer): void {
     const elevation = deckElevation(this.deckManager.getActiveDeck());
+    const originX = this.shipOffsetX + deckOffsetX(this.deckManager.getActiveDeck());
     const cell = GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
-      this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, this.shipOffsetX);
+      this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX);
     if (!cell) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
@@ -1229,7 +1230,7 @@ export class ShipDeckScene {
     let nextEdge: { x: number; y: number; edge: WallEdge } | null = null;
     if (this.toolMode === 'wall' || this.toolMode === 'door' || this.toolMode === 'demolish') {
       const point = GridInteraction.worldPoint(pointer, this.cameraController.camera, this.canvas, elevation)!;
-      point.x -= this.shipOffsetX;
+      point.x -= originX;
       const nearest = GridInteraction.nearestEdge(cell, point);
       const hasWall = this.deckManager.hasWall(cell.x, cell.y, nearest.edge) || this.deckManager.hasDoor(cell.x, cell.y, nearest.edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));

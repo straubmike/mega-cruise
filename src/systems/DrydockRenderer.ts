@@ -4,6 +4,7 @@ import { createDrydockLayout, DockLock, DRYDOCK_DETAIL_SCALE } from '@/systems/D
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { buildPier9Hangar } from '@/systems/Pier9Hangar';
 import { bowLength, HULL_BILGE_BEAM, HULL_BILGE_Y, HULL_KEEL_Y } from '@/systems/ShipHull';
+import { BOARDING_WIDTH, buildBoardingRamp } from '@/systems/BoardingRamp';
 
 const FLOOR = -1.3;
 const APRON = 2.35;
@@ -31,13 +32,13 @@ export class DrydockRenderer {
     scene.add(this.root);
   }
 
-  update(visible: boolean, width: number, height: number): void {
+  update(visible: boolean, width: number, height: number, gangwayX: number): void {
     this.root.visible = visible;
     if (!visible) return;
-    const signature = `${width}:${height}`;
+    const signature = `${width}:${height}:${gangwayX}`;
     if (signature === this.signature) return;
     this.signature = signature;
-    this.build(width, height);
+    this.build(width, height, gangwayX);
   }
 
   private box(x: number, y: number, z: number, w: number, h: number, d: number,
@@ -92,7 +93,7 @@ export class DrydockRenderer {
     this.solidTarget.add(solids); this.lightTarget.add(lights);
   }
 
-  private build(width: number, height: number): void {
+  private build(width: number, height: number, gangwayX: number): void {
     const a = this.assets;
     a.clear(this.solids);
     a.clear(this.lights);
@@ -100,6 +101,7 @@ export class DrydockRenderer {
     const layout = createDrydockLayout(width, height);
     const { left, right, back, front, secondBack, secondFront, coast, yardStartX, shipOffsetX } = layout;
     const [mainBasin, secondBasin] = layout.basins;
+    const boardingX = shipOffsetX + gangwayX;
     this.waterCutout.set(mainBasin.minX, mainBasin.minZ, mainBasin.maxX, mainBasin.maxZ);
     this.secondaryWaterCutout.set(secondBasin.minX, secondBasin.minZ, secondBasin.maxX, secondBasin.maxZ);
     const facade = back + 2.15;
@@ -130,7 +132,7 @@ export class DrydockRenderer {
     // Finish the missing side walls and the two sides of the central divider.
     for (const rect of layout.basins) {
       this.retainingWall(right, rect.minZ, right, rect.maxZ);
-      this.retainingWall(left, rect.minZ, right, rect.minZ);
+      this.retainingWall(left, rect.minZ, right, rect.minZ, true, rect === mainBasin ? boardingX : undefined);
       this.box(right + 1.0, APRON + 0.02, (rect.minZ + rect.maxZ) / 2, 0.06, 0.02, rect.maxZ - rect.minZ, YELLOW);
     }
     this.retainingWall(right, secondBack, left, secondBack);
@@ -218,9 +220,10 @@ export class DrydockRenderer {
     }
 
     a.batch(this.solids);
+    buildBoardingRamp(this.solids, a, boardingX, front - 0.4, APRON + 0.085);
   }
 
-  private retainingWall(x: number, z: number, nx: number, nz: number, decorate = true): void {
+  private retainingWall(x: number, z: number, nx: number, nz: number, decorate = true, gateX?: number): void {
     const length = Math.hypot(nx - x, nz - z);
     if (length < 0.05) return;
     const horizontal = Math.abs(nx - x) > Math.abs(nz - z);
@@ -232,7 +235,7 @@ export class DrydockRenderer {
       this.surface(px, (APRON + FLOOR) / 2, pz, horizontal ? step - 0.015 : 0.4,
         APRON - FLOOR, horizontal ? 0.4 : step - 0.015, this.materials.wall);
       this.box(px, APRON + 0.025, pz, horizontal ? step : 0.57, 0.12, horizontal ? 0.57 : step, 0xbab1a0);
-      if (!decorate) continue;
+      if (!decorate || (gateX !== undefined && Math.abs(px - gateX) < 0.8)) continue;
       this.box(px + normalX * 0.85, FLOOR + 0.02, pz + normalZ * 0.85,
         horizontal ? step : 0.045, 0.02, horizontal ? 0.045 : step, YELLOW);
       if (i % 2) continue;
@@ -246,7 +249,10 @@ export class DrydockRenderer {
       spill.rotation.y = Math.atan2(normalX, normalZ);
       this.beacon(px, APRON, pz);
     }
-    this.railing(x, z, nx, nz, APRON);
+    if (gateX !== undefined) {
+      this.railing(x, z, gateX - BOARDING_WIDTH / 2, z, APRON);
+      this.railing(gateX + BOARDING_WIDTH / 2, z, nx, nz, APRON);
+    } else this.railing(x, z, nx, nz, APRON);
   }
 
   private entranceLock(lock: DockLock, index: number): void {

@@ -3,6 +3,7 @@ import { SimSnapshot } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { DrydockRenderer } from '@/systems/DrydockRenderer';
 import { bowLength, HULL_WATERLINE_Y } from '@/systems/ShipHull';
+import { buildBoardingRamp } from '@/systems/BoardingRamp';
 
 const vertexShader = `
   varying vec3 vWorld;
@@ -112,7 +113,7 @@ export class OceanRenderer {
     uniforms.uBowLength.value = bowLength(height);
     uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
     this.pier.visible = snap.phase === 'docked';
-    this.drydock.update(snap.phase === 'drydock', width, height);
+    this.drydock.update(snap.phase === 'drydock', width, height, Math.floor(snap.hullWidth / 2));
     const signature = `${width},${height}`;
     if (signature !== this.signature) {
       this.signature = signature;
@@ -132,19 +133,13 @@ export class OceanRenderer {
         a.cylinder(this.pier, px, 0.81, pz, 0.28, 0.16, 0xdbcba2);
       }
     }
-    // Gangway connects the reserved grid cell to the dock, with paired handrails.
-    a.box(this.pier, x, 0.79, -1.6, 0.75, 0.1, 2.4, 0xc1c8be, 0.45);
-    for (let i = 0; i < 12; i++) a.box(this.pier, x, 0.852, -2.65 + i * 0.19, 0.68, 0.025, 0.035, 0x667f80);
-    for (const px of [x - 0.37, x + 0.37]) {
-      a.box(this.pier, px, 1.2, -1.6, 0.035, 0.035, 2.4, 0xe8e5d5, 0.35);
-      for (let i = 0; i < 4; i++) a.box(this.pier, px, 1.0, -2.65 + i * 0.7, 0.035, 0.4, 0.035, 0xe8e5d5, 0.35);
-    }
     for (const px of [x - 3.6, x + 3.6]) {
       a.cylinder(this.pier, px, 1.5, -4.8, 0.07, 1.9, 0x294650, 0.5);
       a.box(this.pier, px, 2.5, -4.8, 0.26, 0.33, 0.26, 0xf4d9a5);
       a.box(this.pier, px, 2.7, -4.8, 0.34, 0.08, 0.34, 0x294650, 0.5);
     }
     a.batch(this.pier);
+    buildBoardingRamp(this.pier, a, x, -2.8, 0.683);
     const label = a.label('PIER 09  /  HOME PORT', '#f6e6c9', 2.3, true);
     label.position.set(x - 2.3, 0.86, -4);
     this.pier.add(label);

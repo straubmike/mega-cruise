@@ -1,15 +1,17 @@
 import * as THREE from 'three';
-import { DeckManager, isSlantedWall, WallSegment } from '@/core/DeckManager';
+import { DeckManager, isGlassWall, isSlantedWall, WallSegment } from '@/core/DeckManager';
 import { ROOM_CATALOG, staffBunksForRoom } from '@/sim/data/catalog';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { DeckMaterials } from '@/systems/DeckMaterials';
 import { RoomModels } from '@/systems/RoomModels';
-import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_PLATE_THICKNESS, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { PanelEnds, slantedPanelEnds, WallPanels } from '@/systems/WallPanels';
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
 import { bowLength, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
 import { buildSternBridge } from '@/systems/SternBridge';
+import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
+import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
 
 export type EdgeCell = WallSegment;
 export interface HighlightCell { x: number; y: number; color: number }
@@ -31,12 +33,14 @@ export class ShipRenderer {
   private models: RoomModels;
   private panels: WallPanels;
   private hullSignature = '';
+  private railSignature = '';
   private roomSignature = '';
   private labelSignature = '';
   private floorGeometry = new THREE.PlaneGeometry(1, 1);
   private transparentMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private ghostMaterials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
   private elevation = deckElevation(0);
+  private forwardOffset = 0;
   private activeGlazing: EdgeCell[] = [];
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
@@ -56,6 +60,7 @@ export class ShipRenderer {
 
   redraw(deck: DeckManager, snap: SimSnapshot): void {
     this.elevation = deckElevation(deck.getActiveDeck());
+    this.forwardOffset = deckOffsetX(deck.getActiveDeck());
     const stairsSig = deck
       .getStairsOnDeck(deck.getActiveDeck())
       .map((s) => `${s.x},${s.y},${s.graphic}`)
@@ -89,7 +94,7 @@ export class ShipRenderer {
       if (!parent) {
         parent = new THREE.Group();
         parent.name = `deck-rooms-${room.z}`;
-        parent.position.y = deckElevation(room.z);
+        parent.position.set(deckOffsetX(room.z), deckElevation(room.z), 0);
         this.rooms.add(parent);
         deckGroups.set(room.z, parent);
       }
@@ -140,7 +145,7 @@ export class ShipRenderer {
   private buildDeckFloor(deck: DeckManager, z: number): void {
     const floor = new THREE.Group();
     floor.name = `deck-floor-${z}`;
-    floor.position.y = deckElevation(z);
+    floor.position.set(deckOffsetX(z), deckElevation(z), 0);
     this.floors.add(floor);
     const width = deck.getWidth(z), height = deck.getHeight();
     const cells: { x: number; y: number }[] = [];
@@ -185,10 +190,10 @@ export class ShipRenderer {
     }
   }
 
-  private shell(shape: THREE.Shape, base: number, height: number, color: number): void {
-    const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: true, bevelSegments: 2, steps: 1, bevelSize: 0.045, bevelThickness: 0.035, curveSegments: 12 });
+  private shell(shape: THREE.Shape, base: number, height: number, color: number, bevel = true, offsetX = 0): void {
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: bevel, bevelSegments: 2, steps: 1, bevelSize: 0.045, bevelThickness: 0.035, curveSegments: 12 });
     geometry.rotateX(-Math.PI / 2);
-    geometry.translate(0, base, 0);
+    geometry.translate(offsetX, base, 0);
     const mesh = new THREE.Mesh(geometry, this.assets.material(color, 0.08, 0.48));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -212,18 +217,20 @@ export class ShipRenderer {
     this.shell(shape, 0.19, 0.055, 0xc5a264);
     this.shell(shape, 0.26, 0.55, 0xe4e4d5);
     this.shell(shape, 0.79, 0.06, 0xc4ae87);
-    // Each added level is the same thin deck plate with its actual build layout above it.
+    // Identical scale on every level: lower each plate onto the existing wall height.
     for (let z = 1; z <= activeDeck; z++) {
-      this.shell(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z) - 0.14, 0.095, 0xd6c39d);
+      // Leave room for the teak finish, avoiding coplanar plate/floor flicker.
+      this.shell(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z) - DECK_PLATE_THICKNESS,
+        DECK_PLATE_THICKNESS - 0.01, 0xd6c39d, false, deckOffsetX(z));
     }
     // Keep the exposed foredeck enclosed even when an upper cutaway is selected.
-    this.outlineRails(shape, deckElevation(0), deckManager.getGangwayCell().x);
+    this.outlineRails(shape, deckElevation(0), deckManager.getGangwayCell().x, deckManager.getWallSegments(0));
     for (let z = 1; z <= activeDeck; z++) {
-      this.outlineRails(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z), null, deckManager.getWidth(z) - 0.5);
+      this.outlineRails(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z), null, deckManager.getWallSegments(z), deckOffsetX(z));
     }
-    // Stern wheelhouse and radar create a recognizable vessel silhouette.
+    // The wheelhouse belongs to the top deck; lower cutaways have no bridge geometry.
     const center = (height - 1) / 2;
-    buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
+    if (activeDeck === deckManager.getDeckCount() - 1) buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
     // Bow bollards, a brass capstan, and a recessed blue foredeck accent.
     const foredeckLength = bowLength(height);
     a.cylinder(this.hull, width + foredeckLength * 0.34, deckElevation(0) + 0.09, center, 0.3, 0.18, 0x9c8150, 0.55);
@@ -242,19 +249,27 @@ export class ShipRenderer {
     const name = a.label('MEGA CRUISE', '#fff3ce', 2.1, true);
     name.position.set(width * 0.44, 0.34, height - 0.05);
     this.hull.add(name);
+    this.railSignature = this.glazingSignature(deckManager);
   }
 
-  private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, glassFrontX: number | null = null): void {
+  private glazingSignature(deck: DeckManager): string {
+    return deck.exportAllWalls().filter((wall) => wall.z <= deck.getActiveDeck() && isGlassWall(wall.style))
+      .map((wall) => `${wall.z},${wall.x},${wall.y},${wall.edge},${wall.style}`).sort().join(';');
+  }
+
+  private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0): void {
+    const gaps = glazingRailGaps(walls);
+    if (gateX !== null) gaps.push({ minX: gateX - BOARDING_WIDTH / 2, maxX: gateX + BOARDING_WIDTH / 2,
+      minZ: SHIP_RAIL_Z - 0.01, maxZ: SHIP_RAIL_Z + 0.01 });
     const path = shape.getPoints(32);
     for (let i = 0; i < path.length - 1; i++) {
       const p = path[i], q = path[i + 1];
-      if (glassFrontX !== null && Math.abs(p.x - glassFrontX) < 0.01 && Math.abs(q.x - p.x) < 0.01) continue;
-      const steps = Math.ceil(p.distanceTo(q) / 0.7);
-      for (let k = 0; k < steps; k++) {
-        const px = THREE.MathUtils.lerp(p.x, q.x, k / steps), pz = -THREE.MathUtils.lerp(p.y, q.y, k / steps);
-        const nx = THREE.MathUtils.lerp(p.x, q.x, (k + 1) / steps), nz = -THREE.MathUtils.lerp(p.y, q.y, (k + 1) / steps);
-        if (gateX !== null && pz < 0 && Math.abs((px + nx) / 2 - gateX) < 0.7) continue;
-        this.rail(px, pz, nx, nz, elevation);
+      for (const [from, to] of visibleRailSegments(new THREE.Vector2(p.x, -p.y), new THREE.Vector2(q.x, -q.y), gaps)) {
+        const steps = Math.ceil(from.distanceTo(to) / 0.7);
+        for (let k = 0; k < steps; k++) {
+          const start = from.clone().lerp(to, k / steps), end = from.clone().lerp(to, (k + 1) / steps);
+          this.rail(start.x + offsetX, start.y, end.x + offsetX, end.y, elevation);
+        }
       }
     }
   }
@@ -270,13 +285,14 @@ export class ShipRenderer {
   }
 
   redrawWalls(deck: DeckManager): void {
+    if (this.glazingSignature(deck) !== this.railSignature) this.buildHull(deck);
     this.activeGlazing = deck.getWallSegments().filter((segment) => isSlantedWall(segment.style));
     this.assets.clear(this.walls);
     this.walls.position.y = 0;
     for (let z = 0; z <= deck.getActiveDeck(); z++) {
       const level = new THREE.Group();
       level.name = `deck-walls-${z}`;
-      level.position.y = deckElevation(z);
+      level.position.set(deckOffsetX(z), deckElevation(z), 0);
       this.walls.add(level);
       const segments = deck.getWallSegments(z);
       this.wallRun(level, segments);
@@ -312,6 +328,7 @@ export class ShipRenderer {
 
   updateLabels(deck: DeckManager, snap: SimSnapshot, focusIds: Set<string>): void {
     const z = deck.getActiveDeck();
+    this.labels.position.x = deckOffsetX(z);
     this.gangway.visible = z === 0 && snap.phase === 'drydock';
     const rooms = snap.rooms.filter((room) => room.z === z);
     const disconnected = new Set(snap.hallwayReport.disconnectedRoomIds);
@@ -372,6 +389,7 @@ export class ShipRenderer {
 
   overlay(mode: OverlayMode, data: DeckOverlayData, rooms: RoomInstance[], snap: SimSnapshot, reachable: Set<string>): void {
     this.assets.clear(this.overlays);
+    this.overlays.position.x = this.forwardOffset;
     if (mode === 'normal') return;
     const roomAt = new Map<string, RoomInstance>();
     rooms.forEach((r) => r.cells.forEach((c) => roomAt.set(`${c.x},${c.y}`, r)));
@@ -403,7 +421,7 @@ export class ShipRenderer {
     doors: EdgeCell[] = []
   ): void {
     this.assets.clear(this.preview);
-    this.preview.position.y = this.elevation;
+    this.preview.position.set(this.forwardOffset, this.elevation, 0);
     for (const cell of cells) this.cell(this.preview, cell.x, cell.y, cell.color, 0.4, 0.065);
     const demolish = demolishOrPlacements === true;
     const placements = Array.isArray(demolishOrPlacements) ? demolishOrPlacements : [];
@@ -436,6 +454,7 @@ export class ShipRenderer {
 
   select(cell: { x: number; y: number } | null): void {
     this.assets.clear(this.selection);
+    this.selection.position.x = this.forwardOffset;
     if (cell) this.cell(this.selection, cell.x, cell.y, 0xffd475, 0.38, this.elevation + 0.055);
   }
 
