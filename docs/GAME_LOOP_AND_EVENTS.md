@@ -14,21 +14,23 @@
 3. **Room Zone Rules (`Per-Room` vs. `Per-Cell Area` — Sink or Float Math):**
    - **Colorized Drag-to-Zone Floor Painting:** Left-click and drag any `W×H` rectangle on the isometric deck to paint rooms/zones (no sprite art required yet!).
    - **Passenger Cabins (`per_room`):** Fixed capacity per room regardless of `2×2` or `5×5`:
-     - `Single Cabin` *(Starter, `+1 pax/room`)*
-     - `Double Cabin` *(Early unlock, `+2 pax/room`, higher fares)*
+     - `Single Cabin` *(Starter, `+1 passenger/room`)*
+     - `Double Cabin` *(Early unlock, `+2 passengers/room`, higher fares)*
      - `Deluxe Suite` *(Late unlock, `+2 VIPs/room`, huge fares & tips)*
    - **Staff Cabins (`per_room`):**
      - `Staff Cabin` *(Starter, `+2 crew bunks/room`)* — required to house your growing crew!
    - **Food Areas (`per_cell` — progression-gated!):**
      - `Hotdog Shack` *(Starter, `2/cell`)* → `Seafood Buffet` *(Mid, `3/cell`, Busboys)* → `Michelin Restaurant` *(Late, `2/cell`, Chefs & Waiters)*
    - **Entertainment Areas (`per_cell` — progression-gated!):**
-     - `Slot Floor` *(Early, `2/cell`)* → `Blackjack Tables` *(Mid, `2/cell`, Dealers)* → `Lido Pool Deck` *(Late, `3/cell`)* → `Grand Theater` *(Late, `4/cell`)*
+     - `Slot Floor` *(Early, unattended `2/cell`)* or `Show Lounge` *(Early, weak recorded show; Entertainer for full service)* → `Blackjack Tables` / `Grand Theater` *(specialist crew)*
    - **Utility / Ops (`per_cell`):**
      - `Ship Head / Toilet` *(Starter, `4/cell`)*, `Medical Bay` *(Mid, `4/cell`, Medics)*, `Security & Brig` *(Late, `3/cell`)*
 4. **Milestone-Guided Progression & Evolving Crew/Food Chains (Levels the Learning Curve):**
    - Soft-creative milestone pacing teaches one layer at a time instead of dumping every system on Day 1.
    - **Food evolves into specialized crew:** `Hotdog Shack` *(no culinary staff needed)* → `Seafood Buffet` *(unlocks **Busboys**)* → `Fine Dining Restaurant` *(unlocks **Executive Chefs & Waiters** + Michelin chaos events!)*.
    - **Gambling evolves:** `Slot Machines` → `Blackjack Tables` *(unlocks **Dealers**)*.
+   - **Shows evolve:** `Show Lounge` *(magicians, comics, singers)* → `Grand Theater` *(Entertainer required; Bartender show-bar combo)*.
+   - **Drydock specialists:** **Builders** cut construction/refit prices by 8% each (24% cap); **Mechanics** repair broken service rooms in port or underway.
    - Every unlocked room, staff role, and port unlocks its own pool of absurd, news-inspired cruise events.
 3. **Two-Gear Staff Management (Smart Manager + Manual Micro Perks):**
    - **Early Unlock — Smart Manager (Chief Purser AI):** Auto-dispatches janitors, medics, and dealers to the highest-priority rooms so players can focus on building, voyages, and story events.

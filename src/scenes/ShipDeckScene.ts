@@ -183,8 +183,9 @@ export class ShipDeckScene extends Phaser.Scene {
     this.redraw();
 
     this.cameras.main.setBackgroundColor(GAME_CONFIG.backgroundColor);
-    // Show the complete Pier 9 basin and its surrounding work areas on arrival.
-    this.cameras.main.setZoom(GAME_CONFIG.initialZoom);
+    // Keep the complete Pier 9 basin visible, with a slightly wider portrait-phone view.
+    this.applyResponsiveCamera();
+    this.lifeRenderer?.onResize(this.scale.width || GAME_CONFIG.width, this.scale.height || GAME_CONFIG.height);
     this.input.mouse?.disableContextMenu();
 
     this.cameraController = new CameraController(
@@ -312,10 +313,17 @@ export class ShipDeckScene extends Phaser.Scene {
   };
 
   private readonly onResize = (): void => {
+    this.applyResponsiveCamera();
     this.lifeRenderer?.onResize(this.scale.width || GAME_CONFIG.width, this.scale.height || GAME_CONFIG.height);
     this.centerGrid();
     this.redraw();
   };
+
+  private applyResponsiveCamera(): void {
+    const phone = window.matchMedia('(max-width: 900px) and (pointer: coarse)').matches;
+    const portrait = phone && window.innerHeight > window.innerWidth;
+    this.cameras.main.setZoom(portrait ? Math.min(0.64, GAME_CONFIG.initialZoom) : GAME_CONFIG.initialZoom);
+  }
 
   private wireKeyboardShortcuts(): void {
     this.keyAbort?.abort();
@@ -1627,7 +1635,9 @@ export class ShipDeckScene extends Phaser.Scene {
     let totalCost = 0;
     for (const room of clip.rooms) {
       const def = ROOM_CATALOG[room.typeId];
-      totalCost += def.cost + Math.max(0, room.cells.length - 1) * def.costPerCell;
+      totalCost += this.sim.getDrydockCost(
+        def.cost + Math.max(0, room.cells.length - 1) * def.costPerCell
+      );
       for (const c of room.cells) {
         const x = anchor.x + c.dx;
         const y = anchor.y + c.dy;

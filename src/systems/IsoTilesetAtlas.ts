@@ -340,7 +340,7 @@ export class IsoTilesetAtlas {
         ctx.strokeStyle = 'rgba(255, 213, 79, 0.45)';
         ctx.lineWidth = 1;
         ctx.stroke();
-      } else if (id === 'slots' || id === 'blackjack' || id === 'theater') {
+      } else if (id === 'slots' || id === 'blackjack' || id === 'show_lounge' || id === 'theater') {
         // Ornate casino / theater patterned carpet with gold diamond filigree!
         ctx.fillStyle = baseHex;
         ctx.fillRect(0, 0, TILE_WIDTH, TILE_HEIGHT);
@@ -607,6 +607,16 @@ export class IsoTilesetAtlas {
         ctx.fillRect(cx - 4, cy - 6, 3, 2.5);
         ctx.fillStyle = '#42a5f5';
         ctx.fillRect(cx + 2, cy - 5, 3, 2.5);
+      } else if (id === 'show_lounge') {
+        // Compact cabaret stage: velvet riser, curtain posts, and magician spotlight.
+        this.isoBox(ctx, cx, cy + 1, 16, 7, 4, '#5d2f70', '#3d1c4d', '#9c5bb2');
+        ctx.fillStyle = '#f6d365';
+        ctx.beginPath();
+        ctx.arc(cx, cy - 8, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#20132a';
+        ctx.fillRect(cx - 8, cy - 10, 3, 13);
+        ctx.fillRect(cx + 5, cy - 10, 3, 13);
       } else if (id === 'theater') {
         // Plush velvet tiered seats & golden stage footlights
         this.isoBox(ctx, cx, cy - 5, 14, 4, 5, '#8e244d', '#5c1430', '#d81b60');

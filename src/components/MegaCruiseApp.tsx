@@ -332,12 +332,6 @@ export function MegaCruiseApp() {
 
       {/* STORY EVENT & VOYAGE DEBRIEF MODALS */}
       <div id="modal-overlay" className="modal-overlay" />
-
-      <div className="mobile-rotate-card" role="status">
-        <div className="mobile-rotate-icon" aria-hidden="true">↻</div>
-        <strong>Turn your phone sideways</strong>
-        <span>Mega Cruise plays in landscape so the ship and controls have room.</span>
-      </div>
     </>
   );
 }

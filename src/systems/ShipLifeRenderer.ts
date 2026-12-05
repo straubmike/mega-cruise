@@ -66,6 +66,9 @@ const ROLE_COLORS: Record<StaffRole, { body: number; hat?: number }> = {
   waiter: { body: 0x263238, hat: 0xffd54f },
   dealer: { body: 0x2e7d32, hat: 0x69f0ae },
   medic: { body: 0xef5350, hat: 0xffffff },
+  entertainer: { body: 0x7e57c2, hat: 0xffd54f },
+  builder: { body: 0xf9a825, hat: 0xfff176 },
+  mechanic: { body: 0x546e7a, hat: 0x90a4ae },
 };
 
 const MAX_PASSENGERS = 44;

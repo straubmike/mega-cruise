@@ -28,11 +28,14 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
   janitor: ['toilet'],
   short_order_cook: ['snack', 'buffet'],
-  bartender: ['cocktail_bar', 'pool', 'theater'],
+  bartender: ['cocktail_bar', 'pool'],
   chef: ['restaurant'],
   waiter: ['restaurant'],
   dealer: ['slots', 'blackjack'],
   medic: ['medbay'],
+  entertainer: ['show_lounge', 'theater'],
+  builder: [],
+  mechanic: [],
 };
 
 export function isPassengerCabin(typeId: RoomTypeId): boolean {
@@ -119,6 +122,13 @@ export function getEligibleRoomsForRole(
       return r.typeId === 'toilet' || cat === 'utility';
     });
   }
+  if (role === 'mechanic') {
+    return rooms.filter((r) => {
+      const category = ROOM_CATALOG[r.typeId].category;
+      return category !== 'cabin' && category !== 'hallway' && r.typeId !== 'staff_cabin';
+    });
+  }
+  if (role === 'builder') return [];
   const allowed = new Set(ROLE_ELIGIBLE_ROOM_TYPES[role] ?? []);
   return rooms.filter((r) => allowed.has(r.typeId));
 }
@@ -134,7 +144,13 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'short_order_cook':
         return `${label}: zone Snack Bar / Buffet to assign.`;
       case 'bartender':
-        return `${label}: zone Cocktail Bar / Pool / Theater to assign.`;
+        return `${label}: zone a Cocktail Bar or Pool to assign.`;
+      case 'entertainer':
+        return `${label}: zone a Show Lounge or Grand Theater to assign.`;
+      case 'mechanic':
+        return `${label}: build a service room to maintain.`;
+      case 'builder':
+        return `${label}: global Drydock role — no room station needed.`;
       case 'chef':
       case 'waiter':
         return `${label}: zone a Michelin Restaurant to assign.`;
@@ -156,7 +172,13 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} snack/buffet room${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'bartender') {
-    return `Can be assigned to ${eligibleCount} cocktail/bar/entertainment room${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} cocktail bar or pool${eligibleCount === 1 ? '' : 's'}.`;
+  }
+  if (role === 'entertainer') {
+    return `Can perform in ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'}.`;
+  }
+  if (role === 'mechanic') {
+    return `Can maintain ${eligibleCount} service room${eligibleCount === 1 ? '' : 's'} and auto-prioritizes breakdowns.`;
   }
   return `Can be assigned to ${eligibleCount} eligible room${eligibleCount === 1 ? '' : 's'}.`;
 }

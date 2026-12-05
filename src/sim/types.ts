@@ -23,6 +23,7 @@ export type RoomTypeId =
   | 'medbay'
   | 'deluxe_cabin'
   | 'pool'
+  | 'show_lounge'
   | 'theater'
   | 'brig'
   | 'hallway';
@@ -35,7 +36,10 @@ export type StaffRole =
   | 'chef'
   | 'waiter'
   | 'dealer'
-  | 'medic';
+  | 'medic'
+  | 'entertainer'
+  | 'builder'
+  | 'mechanic';
 
 /** Legacy save-game role ids still accepted by `normalizeStaffMember`. */
 export type LegacyStaffRole = StaffRole | 'busboy';
@@ -521,6 +525,8 @@ export interface SimSnapshot {
   speed: 0 | 1 | 2;
   /** Current paid cleaner shift burn while moored; pause stops it. */
   drydockLaborCostPerMinute: number;
+  /** Builder-driven discount applied to construction, room upgrades, and refits. */
+  builderDiscountPct: number;
   rooms: RoomInstance[];
   staff: StaffMember[];
   unlockedTech: TechId[];

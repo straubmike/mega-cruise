@@ -62,9 +62,9 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
     ids: ['snack'],
   },
   fun: {
-    title: 'Entertainment & Pools (Drag Zone → Upgrade In-Place!)',
-    sub: 'Zone an Entertainment floor (Slot Floor → Blackjack → Grand Theater) or add an open-air Lido Pool Deck.',
-    ids: ['slots', 'pool'],
+    title: 'Entertainment, Shows & Pools',
+    sub: 'Start with unattended Slot Floors or a small Show Lounge. Entertainers turn lounge acts into full live shows.',
+    ids: ['slots', 'show_lounge', 'pool'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
@@ -400,6 +400,7 @@ export class SimHud {
       tech: snap.unlockedTech,
       ms: snap.milestones.filter((m) => m.completed).length,
       staff: snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.activeRoomId}:${s.tipsEarned}`),
+      builderDiscount: snap.builderDiscountPct,
       expandedCrew: [...this.expandedCrew].sort(),
       rooms: snap.rooms.map((r) => `${r.id}:${r.typeId}:${r.code}:${r.cells.length}:${r.broken ? 1 : 0}`),
       logTop: snap.logs[0]?.id ?? 0,
@@ -1167,7 +1168,7 @@ export class SimHud {
         const reqTier = nextDef.requiredTier ?? 1;
         const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
         const unlocked = snap.progressionTier >= reqTier;
-        const cost = def.upgradeCosts?.[targetId] ?? def.upgradeCost ?? 0;
+        const cost = this.sim.getDrydockCost(def.upgradeCosts?.[targetId] ?? def.upgradeCost ?? 0);
         const canUpgrade = inDrydock && unlocked && snap.funds >= cost;
         const label = !unlocked
           ? `${nextDef.shortLabel} · ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}`
@@ -1336,12 +1337,14 @@ export class SimHud {
       const nextV = nextId ? VESSEL_CLASSES[nextId] : null;
       const hullMaxed = snap.hullWidth >= v.maxWidth && snap.hullHeight >= v.maxHeight;
       const decksMaxed = snap.deckCount >= v.maxDecks;
-      const canWiden = inDrydock && !hullMaxed && snap.funds >= v.widenHullCost;
-      const canStamp = inDrydock && !decksMaxed && snap.funds >= v.stampDeckCost;
+      const widenCost = this.sim.getDrydockCost(v.widenHullCost);
+      const deckCost = this.sim.getDrydockCost(v.stampDeckCost);
+      const canWiden = inDrydock && !hullMaxed && snap.funds >= widenCost;
+      const canStamp = inDrydock && !decksMaxed && snap.funds >= deckCost;
 
       const nextCard = nextV
         ? (() => {
-            const net = Math.max(0, nextV.purchaseCost - v.tradeInValue);
+            const net = this.sim.getDrydockCost(Math.max(0, nextV.purchaseCost - v.tradeInValue));
             const reqOk = snap.stars >= nextV.minStars && snap.voyageNumber >= nextV.minVoyages;
             const canBuy = inDrydock && reqOk && snap.funds >= net;
             return `
@@ -1395,15 +1398,16 @@ export class SimHud {
             <div class="card-sub">${v.tagline}</div>
             <div class="row" style="margin-top:6px;">
               <button type="button" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>
-                ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${v.widenHullCost.toLocaleString()})`}
+                ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${widenCost.toLocaleString()}${snap.builderDiscountPct > 0 ? ` · -${snap.builderDiscountPct}%` : ''})`}
               </button>
               <button type="button" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>
-                ${decksMaxed ? 'Decks Maxed' : `+Add Upper Deck ($${v.stampDeckCost.toLocaleString()})`}
+                ${decksMaxed ? 'Decks Maxed' : `+Add Upper Deck ($${deckCost.toLocaleString()}${snap.builderDiscountPct > 0 ? ` · -${snap.builderDiscountPct}%` : ''})`}
               </button>
             </div>
           </div>
           ${nextCard}
         </div>
+        ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">👷 Builders on retainer: ${snap.builderDiscountPct}% off every Drydock construction and refit price shown above.</div>` : ''}
         <div class="sub-section-title">What Unlocks Automatically as You Level Up (No Extra Tech Fees!)</div>
         <div class="submenu-grid wide">${tierCards}</div>`;
     }
@@ -1546,7 +1550,9 @@ export class SimHud {
           const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
           const unlocked = snap.progressionTier >= reqTier;
           const active = this.toolMode === 'build' && this.selectedBuildRoom === typeId;
-          const canAfford = snap.funds >= Math.min(def.cost, def.costPerCell);
+          const displayCost = this.sim.getDrydockCost(def.cost);
+          const displayCellCost = this.sim.getDrydockCost(def.costPerCell);
+          const canAfford = snap.funds >= Math.min(displayCost, displayCellCost);
 
           if (!unlocked) {
             return `
@@ -1567,7 +1573,7 @@ export class SimHud {
                 ? STAFF_BUNK_RULE_LABEL
                 : def.countMode === 'per_room'
                   ? `+${def.capacity} passengers/room`
-                  : `Serves ${def.servePerCell}/cell (+$${def.costPerCell}/tile)`,
+                  : `Serves ${def.servePerCell}/cell (+$${displayCellCost}/tile)`,
             def.spendPerGuest > 0 ? `$${def.spendPerGuest}/guest` : null,
           ].filter(Boolean).join(' · ');
 
@@ -1577,7 +1583,7 @@ export class SimHud {
               <div class="card-head">
                 <span class="swatch" style="background:#${def.color.toString(16).padStart(6, '0')}"></span>
                 <strong>${def.name}</strong>
-                <span class="price">${def.cost > 0 ? `$${def.cost}` : 'FREE'}</span>
+                <span class="price">${displayCost > 0 ? `$${displayCost}${snap.builderDiscountPct > 0 ? ` (-${snap.builderDiscountPct}%)` : ''}` : 'FREE'}</span>
               </div>
               <div class="card-meta">${statLine}${def.upkeepPerLeg > 0 ? ` · -$${def.upkeepPerLeg}/leg` : ''}</div>
               <div class="card-sub">${def.description}</div>
@@ -1619,6 +1625,9 @@ export class SimHud {
         'housekeeping',
         'short_order_cook',
         'bartender',
+        'entertainer',
+        'builder',
+        'mechanic',
         'dealer',
         'chef',
         'waiter',
@@ -1629,6 +1638,9 @@ export class SimHud {
         housekeeping: '🧼',
         short_order_cook: '🍳',
         bartender: '🍸',
+        entertainer: '🎩',
+        builder: '👷',
+        mechanic: '🔧',
         dealer: '🎲',
         chef: '👨‍🍳',
         waiter: '🍽️',
@@ -1664,8 +1676,9 @@ export class SimHud {
         <div class="card staffing-plan">
           <div class="card-head"><strong>Staffing plan</strong><span class="pill ${staffingRows ? 'micro-pill' : 'ok-pill'}">Room by room</span></div>
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
-          ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: cleaners repair and clean while time runs · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop work and wages.'}</div>` : ''}
-          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No staffed rooms built yet. Tier 1 Slot Floors still run unattended.</div>'}</div>
+          ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: cleaners and mechanics repair and clean while time runs · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop work and wages.'}</div>` : ''}
+          ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
+          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No staffed rooms built yet. Tier 1 Slot Floors and recorded lounge shows still run unattended.</div>'}</div>
         </div>`;
 
       const positionCards = roles

@@ -42,8 +42,6 @@ html, body {
 
 #game-container canvas { display: block; }
 
-.mobile-rotate-card { display: none; }
-
 button {
   appearance: none;
   border: 1px solid var(--border);
@@ -1781,7 +1779,7 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
 }
 
 /* Phone UI is deliberately isolated from the desktop layout. */
-@media (max-width: 900px) and (pointer: coarse) and (orientation: landscape) {
+@media (max-width: 900px) and (pointer: coarse) {
   html,
   body,
   #game-container canvas {
@@ -1803,7 +1801,9 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
     overflow-y: hidden;
     justify-content: flex-start;
     backdrop-filter: none;
+    scrollbar-width: none;
   }
+  #topbar::-webkit-scrollbar { display: none; }
 
   .brand-title,
   .needs-cluster,
@@ -1863,7 +1863,9 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
     scroll-snap-type: x proximity;
     -webkit-overflow-scrolling: touch;
     backdrop-filter: none;
+    scrollbar-width: none;
   }
+  #bottom-dock::-webkit-scrollbar { display: none; }
 
   .dock-group { gap: 3px; }
   .dock-btn {
@@ -1911,21 +1913,12 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
 }
 
 @media (max-width: 900px) and (pointer: coarse) and (orientation: portrait) {
-  .mobile-rotate-card {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 32px;
-    text-align: center;
-    background: radial-gradient(circle at 50% 35%, #183049, #09131f 72%);
-    color: var(--text);
+  .submenu-grid,
+  .submenu-grid.wide { grid-template-columns: 1fr; }
+
+  .floating-drawer {
+    max-height: calc(100dvh - 132px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
-  .mobile-rotate-card strong { font-size: 1.25rem; }
-  .mobile-rotate-card span { max-width: 290px; color: var(--muted); line-height: 1.45; }
-  .mobile-rotate-icon { font-size: 3rem; color: var(--accent); }
+
+  .room-inspector.open { max-height: min(52dvh, 360px); }
 }

@@ -886,6 +886,14 @@ export class GameSim {
     return this.getProgressionTier() >= reqTier;
   }
 
+  getBuilderDiscountPct(): number {
+    return Math.min(24, this.staff.filter((member) => member.role === 'builder').length * 8);
+  }
+
+  getDrydockCost(baseCost: number): number {
+    return Math.round(baseCost * (1 - this.getBuilderDiscountPct() / 100));
+  }
+
   isInInternationalWaters(): boolean {
     if (this.phase !== 'sailing') return false;
     if (this.isPerpetualVoyage) return this.cruiseDay >= 1 && this.legElapsedSec >= 4;
@@ -1059,9 +1067,10 @@ export class GameSim {
       speed: this.speed,
       drydockLaborCostPerMinute: Math.round(
         this.staff
-          .filter((member) => member.role === 'janitor' || member.role === 'housekeeping')
+          .filter((member) => ['janitor', 'housekeeping', 'mechanic'].includes(member.role))
           .reduce((sum, member) => sum + member.wagePerLeg / 2, 0)
       ),
+      builderDiscountPct: this.getBuilderDiscountPct(),
       rooms: this.rooms.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c })) })),
       staff: this.staff.map((s) => ({ ...s })),
       unlockedTech: [...this.unlockedTech],
@@ -1156,7 +1165,7 @@ export class GameSim {
           message: `Drag beyond ${def.name} (${extendTarget.code}) to add cells.`,
         };
       }
-      const totalCost = cells.length * def.costPerCell;
+      const totalCost = this.getDrydockCost(cells.length * def.costPerCell);
       if (this.funds < totalCost) {
         return {
           ok: false,
@@ -1197,7 +1206,7 @@ export class GameSim {
     }
 
     if (adjacentSame) {
-      const totalCost = cells.length * def.costPerCell;
+      const totalCost = this.getDrydockCost(cells.length * def.costPerCell);
       if (this.funds < totalCost) {
         return { ok: false, message: `Need $${totalCost.toLocaleString()} for ${cells.length} tiles (Loans always available!).` };
       }
@@ -1224,7 +1233,7 @@ export class GameSim {
       };
     }
 
-    const totalCost = def.cost + Math.max(0, cells.length - 1) * def.costPerCell;
+    const totalCost = this.getDrydockCost(def.cost + Math.max(0, cells.length - 1) * def.costPerCell);
     if (this.funds < totalCost) {
       return { ok: false, message: `Need $${totalCost.toLocaleString()} (take a Bank Loan anytime!).` };
     }
@@ -1285,7 +1294,7 @@ export class GameSim {
     // Per-cell service zones automatically expand when painted adjacent to the same room type!
     // Per-room cabins stay separate rooms unless Shift-clicked (expandCabin) to enlarge a room without adding berths.
     if (adjacentSame && (def.countMode === 'per_cell' || expandCabin)) {
-      const tileCost = def.costPerCell;
+      const tileCost = this.getDrydockCost(def.costPerCell);
       if (this.funds < tileCost) {
         return { ok: false, message: `Need $${tileCost} to expand ${def.name} (Loans always available!).` };
       }
@@ -1318,17 +1327,18 @@ export class GameSim {
         message: `${vessel.name} maxed out at ${vessel.maxCapacity} berths! Commission a bigger Vessel Class in Shipyard.`,
       };
     }
-    if (this.funds < def.cost) {
-      return { ok: false, message: `Need $${def.cost} (have $${Math.round(this.funds)} — take a Bank Loan anytime!).` };
+    const buildCost = this.getDrydockCost(def.cost);
+    if (this.funds < buildCost) {
+      return { ok: false, message: `Need $${buildCost} (have $${Math.round(this.funds)} — take a Bank Loan anytime!).` };
     }
-    this.funds -= def.cost;
+    this.funds -= buildCost;
     const room = this.createRoomInternal(typeId, x, y, z);
     this.pushLog(
       typeId === 'hallway'
         ? `Zoned 1×1 ${def.name} (${room.code}) on Deck ${z + 1} — free walkway.`
         : def.countMode === 'per_room'
-          ? `Built ${def.name} (${room.code}) on Deck ${z + 1} (+${def.capacity} passengers/room, -$${def.cost}).`
-          : `Zoned ${def.name} (${room.code}) on Deck ${z + 1} (serves ${def.servePerCell}/cell, -$${def.cost}).`,
+          ? `Built ${def.name} (${room.code}) on Deck ${z + 1} (+${def.capacity} passengers/room, -$${buildCost}).`
+          : `Zoned ${def.name} (${room.code}) on Deck ${z + 1} (serves ${def.servePerCell}/cell, -$${buildCost}).`,
       'good'
     );
     this.checkMilestones();
@@ -1391,7 +1401,7 @@ export class GameSim {
         message: `${vessel.name} maxed out at ${vessel.maxCapacity} berths! Commission a bigger Vessel Class.`,
       };
     }
-    const totalCost = def.cost + Math.max(0, cells.length - 1) * def.costPerCell;
+    const totalCost = this.getDrydockCost(def.cost + Math.max(0, cells.length - 1) * def.costPerCell);
     if (this.funds < totalCost) {
       return { ok: false, message: `Need $${totalCost.toLocaleString()} to paste (take a Bank Loan anytime!).` };
     }
@@ -1474,7 +1484,7 @@ export class GameSim {
       };
     }
 
-    const cost = curDef.upgradeCosts?.[nextTypeId] ?? curDef.upgradeCost ?? 0;
+    const cost = this.getDrydockCost(curDef.upgradeCosts?.[nextTypeId] ?? curDef.upgradeCost ?? 0);
     if (this.funds < cost) {
       return { ok: false, message: `Need $${cost.toLocaleString()} (Quick Loan always available!).` };
     }
@@ -1614,11 +1624,12 @@ export class GameSim {
     if (refit.minStars && this.getStars() < refit.minStars) {
       return { ok: false, message: `Requires ${refit.minStars}★ rating.` };
     }
-    if (this.funds < refit.cost) {
-      return { ok: false, message: `Need $${refit.cost} for drydock refit.` };
+    const refitCost = this.getDrydockCost(refit.cost);
+    if (this.funds < refitCost) {
+      return { ok: false, message: `Need $${refitCost} for drydock refit.` };
     }
 
-    this.funds -= refit.cost;
+    this.funds -= refitCost;
     this.completedRefits.add(refitId);
 
     if (refit.targetWidth && refit.targetHeight) {
@@ -1628,7 +1639,7 @@ export class GameSim {
       this.deckCallbacks.onAddDeck();
     }
 
-    this.pushLog(`Drydock Refit Complete: ${refit.name}!`, 'good');
+    this.pushLog(`Drydock Refit Complete: ${refit.name} (-$${refitCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };
@@ -1645,14 +1656,15 @@ export class GameSim {
         message: `${v.name} hull footprint maxed at ${v.maxWidth}×${v.maxHeight}! Commission a bigger Vessel Class.`,
       };
     }
-    if (this.funds < v.widenHullCost) {
-      return { ok: false, message: `Need $${v.widenHullCost.toLocaleString()} (take a Bank Loan if short!).` };
+    const widenCost = this.getDrydockCost(v.widenHullCost);
+    if (this.funds < widenCost) {
+      return { ok: false, message: `Need $${widenCost.toLocaleString()} (take a Bank Loan if short!).` };
     }
-    this.funds -= v.widenHullCost;
+    this.funds -= widenCost;
     this.hullWidth = Math.min(v.maxWidth, this.hullWidth + 2);
     this.hullHeight = Math.min(v.maxHeight, this.hullHeight + 1);
     this.deckCallbacks.onResizeFootprint(this.hullWidth, this.hullHeight);
-    this.pushLog(`Widened ${v.name} hull to ${this.hullWidth}×${this.hullHeight} (-$${v.widenHullCost}).`, 'good');
+    this.pushLog(`Widened ${v.name} hull to ${this.hullWidth}×${this.hullHeight} (-$${widenCost}).`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };
@@ -1667,13 +1679,14 @@ export class GameSim {
         message: `${v.name} maxed out at ${v.maxDecks} decks! Commission a larger Vessel Class.`,
       };
     }
-    if (this.funds < v.stampDeckCost) {
-      return { ok: false, message: `Need $${v.stampDeckCost.toLocaleString()} to stamp a new deck.` };
+    const deckCost = this.getDrydockCost(v.stampDeckCost);
+    if (this.funds < deckCost) {
+      return { ok: false, message: `Need $${deckCost.toLocaleString()} to stamp a new deck.` };
     }
-    this.funds -= v.stampDeckCost;
+    this.funds -= deckCost;
     this.deckCount += 1;
     this.deckCallbacks.onAddDeck();
-    this.pushLog(`Stamped Deck ${this.deckCount} onto your ${v.name} (-$${v.stampDeckCost})!`, 'good');
+    this.pushLog(`Stamped Deck ${this.deckCount} onto your ${v.name} (-$${deckCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };
@@ -1692,7 +1705,7 @@ export class GameSim {
         message: `Requires ${target.minStars}★ rating & ${target.minVoyages} voyage(s).`,
       };
     }
-    const netCost = Math.max(0, target.purchaseCost - current.tradeInValue);
+    const netCost = this.getDrydockCost(Math.max(0, target.purchaseCost - current.tradeInValue));
     if (this.funds < netCost) {
       return {
         ok: false,
@@ -2191,7 +2204,7 @@ export class GameSim {
    */
   private simulateDrydockWork(dt: number): void {
     const cleaners = this.staff.filter(
-      (member) => member.role === 'janitor' || member.role === 'housekeeping'
+      (member) => member.role === 'janitor' || member.role === 'housekeeping' || member.role === 'mechanic'
     );
     if (cleaners.length === 0 || this.funds <= 0) return;
 
@@ -2203,7 +2216,12 @@ export class GameSim {
         .filter((room): room is RoomInstance => Boolean(room));
       const pool = member.role === 'housekeeping'
         ? this.rooms.filter((room) => ROOM_CATALOG[room.typeId].category === 'cabin')
-        : this.rooms.filter((room) => room.typeId !== 'hallway');
+        : member.role === 'mechanic'
+          ? this.rooms.filter((room) => {
+              const category = ROOM_CATALOG[room.typeId].category;
+              return category !== 'cabin' && category !== 'hallway' && room.typeId !== 'staff_cabin';
+            })
+          : this.rooms.filter((room) => room.typeId !== 'hallway');
       const target = [...assigned, ...pool]
         .filter((room, index, all) => all.findIndex((item) => item.id === room.id) === index)
         .sort((a, b) => Number(b.broken) - Number(a.broken) || a.cleanliness - b.cleanliness)[0];
@@ -2214,8 +2232,9 @@ export class GameSim {
 
       member.activeRoomId = target.id;
       const before = target.cleanliness;
-      target.cleanliness = clamp(target.cleanliness + (member.role === 'janitor' ? 7 : 5) * dt, 0, 100);
-      if (target.broken && target.cleanliness >= 75) {
+      const workRate = member.role === 'mechanic' ? 11 : member.role === 'janitor' ? 7 : 5;
+      target.cleanliness = clamp(target.cleanliness + workRate * dt, 0, 100);
+      if (target.broken && target.cleanliness >= (member.role === 'mechanic' ? 45 : 75)) {
         target.broken = false;
         this.pushLog(`${member.name} repaired Room ${target.code} during the Drydock shift.`, 'good');
       }
@@ -2349,6 +2368,18 @@ export class GameSim {
         this.funds += dealerBonus;
         this.voyageOnboardRev += dealerBonus;
         this.stats.boredom = clamp(this.stats.boredom + 0.9 * efficiency * dt, 0, 100);
+      } else if (member.role === 'entertainer') {
+        const showRevenue = (target.typeId === 'theater' ? 16 : 9) * efficiency * portSpendMult * dt;
+        this.funds += showRevenue;
+        this.voyageOnboardRev += showRevenue;
+        this.stats.boredom = clamp(this.stats.boredom + 1.8 * efficiency * dt, 0, 100);
+        this.stats.happiness = clamp(this.stats.happiness + 1.15 * efficiency * dt, 0, 100);
+      } else if (member.role === 'mechanic') {
+        target.cleanliness = clamp(target.cleanliness + 5.5 * efficiency * dt, 0, 100);
+        if (target.broken && target.cleanliness >= 24) {
+          target.broken = false;
+          this.pushLog(`Mechanic ${member.name} restored Room ${target.code} while underway!`, 'good');
+        }
       }
 
       // Hands-On Micro Perk: periodic VIP tip roll!
@@ -2435,6 +2466,18 @@ export class GameSim {
         eligible.find((r) => r.typeId === 'pool') ??
         eligible[0]
       );
+    }
+    if (role === 'entertainer') {
+      return (
+        eligible.find((r) => r.typeId === 'theater') ??
+        eligible.find((r) => r.typeId === 'show_lounge') ??
+        eligible[0]
+      );
+    }
+    if (role === 'mechanic') {
+      const broken = eligible.find((room) => room.broken);
+      if (broken) return broken;
+      return this.pickStickyDirtTarget(eligible, stickyRoomId);
     }
     if (role === 'dealer') {
       return (
