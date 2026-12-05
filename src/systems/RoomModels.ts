@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { PlacementRotation, RoomTypeId } from '@/sim/types';
-import { ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_CLEAR_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 
 /** Small, fully modeled room furnishings. Every room upgrade has its own silhouette. */
 export class RoomModels {
+  private readonly furnitureScales = new Map<RoomTypeId, number>();
   constructor(private readonly a: ThreeAssets) {}
 
   build(type: RoomTypeId, parent: THREE.Group, x: number, z: number, rotation: PlacementRotation = 0): void {
@@ -179,5 +180,16 @@ export class RoomModels {
         bed(-0.12, -0.1, 0.4, 0x8f9d9a);
         break;
     }
+    if (!g.children.length) return;
+    let scale = this.furnitureScales.get(type);
+    if (scale === undefined) {
+      g.updateWorldMatrix(true, true);
+      const bounds = new THREE.Box3().setFromObject(g);
+      const height = bounds.max.y - g.getWorldPosition(new THREE.Vector3()).y;
+      // Keep the cell and placement origin intact; only the furniture shrinks.
+      scale = Math.min(0.85, (DECK_CLEAR_HEIGHT - 0.02) / height);
+      this.furnitureScales.set(type, scale);
+    }
+    g.scale.setScalar(scale);
   }
 }

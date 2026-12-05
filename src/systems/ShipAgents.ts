@@ -7,7 +7,7 @@ import {
   isPassengerAccessibleRoom,
 } from '@/sim/staffing';
 import { RoomInstance, SimSnapshot, StaffMember, StaffRole } from '@/sim/types';
-import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 
 export type TilePathFinder = (
   sx: number,
@@ -74,6 +74,7 @@ const CREW_ROOM_WANDER_MAX = 5;
 
 /** Wall-aware passenger and staff behavior retained from the simulation's original presentation. */
 export class ShipAgents {
+  readonly root = new THREE.Group();
   private passengers: PassengerAgent[] = [];
   private crewById = new Map<string, CrewAgent>();
   private timeSec = 0;
@@ -89,16 +90,20 @@ export class ShipAgents {
   private color = new THREE.Color();
   private pops: { sprite: THREE.Sprite; age: number; x: number; y: number; z: number }[] = [];
 
-  constructor(private readonly scene: THREE.Scene, private readonly assets: ThreeAssets) {
+  constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
+    this.root.name = 'ship-agents';
     const material = assets.material(0xffffff, 0, 0.8);
     this.boxes = new THREE.InstancedMesh(assets.boxGeometry, material, 2048);
     this.heads = new THREE.InstancedMesh(assets.sphereGeometry, material, 512);
+    this.boxes.name = 'ship-agent-bodies';
+    this.heads.name = 'ship-agent-heads';
     this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.heads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.boxes.castShadow = this.heads.castShadow = true;
     this.boxes.frustumCulled = this.heads.frustumCulled = false;
     this.boxes.count = this.heads.count = 0;
-    scene.add(this.boxes, this.heads);
+    this.root.add(this.boxes, this.heads);
+    scene.add(this.root);
     this.resetAgents();
   }
 
@@ -127,28 +132,29 @@ export class ShipAgents {
     this.pops = [];
   }
 
-  update(dt: number, snap: SimSnapshot, activeDeck: number, width: number, height: number, findPath: TilePathFinder): void {
-    // Keep virtual world positions across deck flips — only update which Z we draw.
+  update(dt: number, snap: SimSnapshot, activeDeck: number, _width: number, height: number, findPath: TilePathFinder): void {
+    // Draw every visible deck at its real elevation, preserving virtual positions across deck flips.
     if (this.activeDeck !== activeDeck) this.activeDeck = activeDeck;
     const speed = snap.phase === 'sailing' ? (snap.activeEvent ? 0 : snap.speed) : 1;
     const step = dt * speed;
     this.timeSec += step;
-    this.updatePassengers(step, snap, width, height, findPath);
-    this.updateCrew(step, snap, width, height, findPath);
+    this.updatePassengers(step, snap, height, findPath);
+    this.updateCrew(step, snap, height, findPath);
     this.boxCount = this.headCount = 0;
     for (const passenger of this.passengers) {
-      if (!passenger.active || passenger.z !== activeDeck) continue;
+      if (!passenger.active || passenger.z > activeDeck) continue;
       this.person(
         passenger.gx,
         passenger.gy,
         passenger.shirtColor,
         passenger.path,
         passenger.waitSec > 0 ? 0 : Math.sin(this.timeSec * 9 + passenger.phaseOffset),
-        null
+        null,
+        passenger.z
       );
     }
     for (const agent of this.crewById.values()) {
-      if (agent.z !== activeDeck) continue;
+      if (agent.z > activeDeck) continue;
       this.person(
         agent.gx,
         agent.gy,
@@ -157,7 +163,8 @@ export class ShipAgents {
         agent.waitSec > 0 || agent.path.length === 0
           ? 0
           : Math.sin(this.timeSec * 10 + agent.phaseOffset),
-        ROLE_COLORS[agent.role].hat
+        ROLE_COLORS[agent.role].hat,
+        agent.z
       );
     }
     this.boxes.count = this.boxCount;
@@ -180,11 +187,11 @@ export class ShipAgents {
     }
   }
 
-  private person(x: number, z: number, shirt: number, path: { x: number; y: number }[], swing: number, hat: number | null): void {
+  private person(x: number, z: number, shirt: number, path: { x: number; y: number }[], swing: number, hat: number | null, deck: number): void {
     if (this.boxCount > 2038 || this.headCount >= 512) return;
     const target = path[0];
     const yaw = target ? Math.atan2(target.x - x, target.y - z) : 0;
-    this.local.position.set(x, deckElevation(this.activeDeck) + 0.025, z);
+    this.local.position.set(x + deckOffsetX(deck), deckElevation(deck) + 0.025, z);
     this.local.rotation.set(0, yaw, 0);
     this.local.scale.setScalar(1);
     this.local.updateMatrix();
@@ -215,12 +222,14 @@ export class ShipAgents {
     if (this.pops.length >= 14) return;
     const sprite = this.assets.label(text, color, 0.95);
     const y = deckElevation(this.activeDeck) + 1.0;
+    x += deckOffsetX(this.activeDeck);
     sprite.position.set(x, y, z);
-    this.scene.add(sprite);
+    this.root.add(sprite);
     this.pops.push({ sprite, age: 0, x, y, z });
   }
 
   dispose(): void {
+    this.root.removeFromParent();
     this.resetAgents();
     this.boxes.removeFromParent();
     this.heads.removeFromParent();
@@ -231,7 +240,6 @@ export class ShipAgents {
   private updatePassengers(
     dt: number,
     snap: SimSnapshot,
-    width: number,
     height: number,
     findPath?: TilePathFinder
   ): void {
@@ -299,7 +307,7 @@ export class ShipAgents {
           p.gy = startCell.y + 0.5;
           p.targetRoomId = startRoom.id;
         }
-        this.assignNextPassengerTarget(p, accessibleFor(p.z), width, height, findPath, true);
+        this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth + snap.deckCount - 1 - p.z, height, findPath, true);
       }
 
       if (p.waitSec > 0) {
@@ -323,7 +331,7 @@ export class ShipAgents {
               this.popCooldown = 1.1;
             }
           }
-          this.assignNextPassengerTarget(p, accessibleFor(p.z), width, height, findPath, false);
+          this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth + snap.deckCount - 1 - p.z, height, findPath, false);
         }
         continue;
       }
@@ -380,7 +388,6 @@ export class ShipAgents {
   private updateCrew(
     dt: number,
     snap: SimSnapshot,
-    width: number,
     height: number,
     findPath?: TilePathFinder
   ): void {
@@ -389,6 +396,7 @@ export class ShipAgents {
     for (const member of snap.staff) {
       const targetRoom = this.resolveCrewStation(member, snap);
       if (!targetRoom || targetRoom.cells.length === 0) continue;
+      const width = snap.hullWidth + snap.deckCount - 1 - targetRoom.z;
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);

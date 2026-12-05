@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { SimSnapshot } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { DrydockRenderer } from '@/systems/DrydockRenderer';
+import { bowLength, HULL_WATERLINE_Y } from '@/systems/ShipHull';
+import { buildBoardingRamp } from '@/systems/BoardingRamp';
 
 const vertexShader = `
   varying vec3 vWorld;
@@ -22,6 +24,7 @@ const fragmentShader = `
   uniform vec4 uBasinBounds;
   uniform vec4 uSecondBasinBounds;
   uniform vec2 uSize;
+  uniform float uBowLength;
   float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
   float noise(vec2 p) {
     vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
@@ -43,7 +46,10 @@ const fragmentShader = `
     float sparkle=pow(max(0.0,1.0-ridge),25.0)*noise(q*4.2)*0.08;
     color+=vec3(0.18,0.36,0.4)*sparkle;
     vec2 center=vec2((uSize.x-1.0)*0.5,(uSize.y-1.0)*0.5);
-    vec2 d=abs(p-center)-vec2(uSize.x*0.5+0.12,uSize.y*0.5+0.22);
+    float bowT=clamp((p.x-(uSize.x-0.4))/(uBowLength+0.4),0.0,1.0);
+    float halfBeam=(uSize.y*0.5+0.22)*(1.0-bowT*bowT);
+    float ends=max(-1.85-p.x,p.x-(uSize.x+uBowLength));
+    vec2 d=vec2(ends,abs(p.y-center.y)-halfBeam);
     float hullDistance=length(max(d,0.0))+min(max(d.x,d.y),0.0);
     float caustic=sin(p.x*9.0+uTime*1.6)*sin(p.y*7.0-uTime*1.1)*0.5+0.5;
     float foam=exp(-abs(hullDistance)*9.0)*(0.15+caustic*0.17);
@@ -80,13 +86,14 @@ export class OceanRenderer {
       uniforms: {
         uTime: { value: 0 }, uTravel: { value: 0 }, uSailing: { value: 0 }, uIntl: { value: 0 }, uDrydock: { value: 0 },
         uSize: { value: new THREE.Vector2(10, 6) },
+        uBowLength: { value: bowLength(6) },
         uBasinBounds: { value: this.drydock.waterCutout },
         uSecondBasinBounds: { value: this.drydock.secondaryWaterCutout },
       },
     });
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), material);
     this.water.rotation.x = -Math.PI / 2;
-    this.water.position.y = -0.17;
+    this.water.position.y = HULL_WATERLINE_Y;
     this.water.frustumCulled = false;
     scene.add(this.water, this.pier);
   }
@@ -103,13 +110,14 @@ export class OceanRenderer {
     uniforms.uSailing.value = this.sailing;
     uniforms.uIntl.value += ((snap.inInternationalWaters ? 1 : 0) - uniforms.uIntl.value) * Math.min(1, dt);
     uniforms.uSize.value.set(width, height);
+    uniforms.uBowLength.value = bowLength(height);
     uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
     this.pier.visible = snap.phase === 'docked';
-    this.drydock.update(snap.phase === 'drydock', width, height);
+    this.drydock.update(snap.phase === 'drydock', width, height, Math.floor(snap.hullWidth / 2));
     const signature = `${width},${height}`;
     if (signature !== this.signature) {
       this.signature = signature;
-      this.buildPier(width);
+      this.buildPier(snap.hullWidth);
     }
   }
 
@@ -125,19 +133,13 @@ export class OceanRenderer {
         a.cylinder(this.pier, px, 0.81, pz, 0.28, 0.16, 0xdbcba2);
       }
     }
-    // Gangway connects the reserved grid cell to the dock, with paired handrails.
-    a.box(this.pier, x, 0.79, -1.6, 0.75, 0.1, 2.4, 0xc1c8be, 0.45);
-    for (let i = 0; i < 12; i++) a.box(this.pier, x, 0.852, -2.65 + i * 0.19, 0.68, 0.025, 0.035, 0x667f80);
-    for (const px of [x - 0.37, x + 0.37]) {
-      a.box(this.pier, px, 1.2, -1.6, 0.035, 0.035, 2.4, 0xe8e5d5, 0.35);
-      for (let i = 0; i < 4; i++) a.box(this.pier, px, 1.0, -2.65 + i * 0.7, 0.035, 0.4, 0.035, 0xe8e5d5, 0.35);
-    }
     for (const px of [x - 3.6, x + 3.6]) {
       a.cylinder(this.pier, px, 1.5, -4.8, 0.07, 1.9, 0x294650, 0.5);
       a.box(this.pier, px, 2.5, -4.8, 0.26, 0.33, 0.26, 0xf4d9a5);
       a.box(this.pier, px, 2.7, -4.8, 0.34, 0.08, 0.34, 0x294650, 0.5);
     }
     a.batch(this.pier);
+    buildBoardingRamp(this.pier, a, x, -2.8, 0.683);
     const label = a.label('PIER 09  /  HOME PORT', '#f6e6c9', 2.3, true);
     label.position.set(x - 2.3, 0.86, -4);
     this.pier.add(label);
