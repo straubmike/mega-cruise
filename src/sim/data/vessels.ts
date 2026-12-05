@@ -13,7 +13,7 @@ export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
     maxHeight: 7,
     maxDecks: 2,
     maxCapacity: 24,
-    purchaseCost: 0,
+    purchaseCost: 3000,
     tradeInValue: 3000,
     widenHullCost: 2500,
     stampDeckCost: 3500,

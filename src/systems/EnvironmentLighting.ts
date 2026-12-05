@@ -18,11 +18,15 @@ export class EnvironmentLighting {
     this.sun.shadow.normalBias = 0.025;
     this.sun.shadow.bias = -0.0002;
     this.fill.position.set(12, 10, -10);
-    this.root.add(this.sky, this.sun, this.sun.target, this.fill);
+    this.root.add(this.sky, this.sun, this.sun.target, this.fill, this.fill.target);
     scene.add(this.root);
   }
 
-  update(dt: number, snap: SimSnapshot): void {
+  update(dt: number, snap: SimSnapshot, shipX = 0, shipZ = 0): void {
+    this.sun.position.set(shipX - 8, 24, shipZ + 12);
+    this.sun.target.position.set(shipX, 0, shipZ);
+    this.fill.position.set(shipX + 12, 10, shipZ - 10);
+    this.fill.target.position.set(shipX, 0, shipZ);
     const target = snap.phase === 'drydock' ? 1 : 0;
     this.blend = this.blend < 0 ? target : THREE.MathUtils.lerp(this.blend, target, Math.min(1, dt * 3));
     this.sky.intensity = THREE.MathUtils.lerp(2.1, 1.05, this.blend);

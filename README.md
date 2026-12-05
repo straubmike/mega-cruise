@@ -4,6 +4,8 @@
 
 ## What's in this build
 
+- Own multiple ships: Purchase button in Ship Upgrades to keep your current boats, or trade in the active boat as before. Each purchase fills a separate drydock berth and adds another empty berth. The boat selector at the bottom of Ship Progress activates one boat and moves the camera to it. Switch in drydock; only the active boat operates. Each boat retains its rooms, crew, hull upgrades, walls, doors, and stairs across switching and save/reload.
+
 - Curved 3D hull, stacked deck cutaways, furnished rooms, real shadows, animated ocean and dock, and instanced walking passengers and crew.
 - Red antifouling lower hull below the waterline, with rounded bilges, a closed keel and a raked bow stem. Drydock keel blocks and bilge stands meet the shaped underwater body.
 - Modeled Pier 9 drydock: two extended repair basins, continuous port land, a central quay, and one outside sea gate per berth. The former inner gates and flooded lock chambers are removed, adding their length to the drained repair floors. Sailing restores the ocean; arrivals use the mooring pier.
@@ -11,11 +13,11 @@
 - Complete Pier 9 hangar: enclosed curved ends, corrugated barrel roof, skylights and clerestory windows, structural frames, three furnished workshop bays, roller and personnel doors, a five-tonne gantry crane, engine repair equipment, utilities, drainage, and a rear compressor apron. Static geometry is batched by material and rebuilt for hull refits.
 - Raycast construction grid, drag-to-zone rooms, two-click walls, doors, hover/select, and demolition.
 - Elongated, gradually tapered cruise-ship bow with a long foredeck, matching camera framing and berth clearance. Walls submenu with solid bulkheads, Glass Walls with inset windows, and low frameless Full Glass in clear or smoke-tinted finishes, both upright and slanted. Slanted runs have matching cropped glass end pieces and a clear interior behind them. Panel types survive save/reload, copying, rotation, and hull refits.
-- The starter deck has upright tinted bow glass. Added decks start empty, with optional player-built walls or glass. Every deck shares one X/Y footprint; adding an upper deck preserves existing walls and deleted windows and keeps room and stair grid coordinates in place. Every deck uses the same scale and compact spacing; upper decks slide forward to meet the lower slanted window tops, with a small side overhang. Glass replaces adjacent railings, including the side returns of slanted windows.
+- The starter deck has upright tinted bow glass. Multi-deck ships leave the top deck free of factory glazing; added decks also start empty, with optional player-built walls or glass. Every deck shares one X/Y footprint; adding an upper deck preserves existing walls and deleted windows and keeps room and stair grid coordinates in place. Every deck uses the same scale and compact spacing; upper decks align with the lower slanted window tops, with a small side overhang. Glass replaces adjacent railings, including the side returns of slanted windows.
 - A boarding ramp connects the gangway to the drydock quay or harbor pier. The ship's rails meet its handrails at an exact one-cell opening.
 - Every visible level renders its actual floors, rooms, walls, doors, glass, crew, and passengers at the same scale. Adding decks preserves the current camera zoom; press `V` to refit the whole ship to the view.
 - Room furniture is 15% smaller, with taller models fitted uniformly below the deck above. Room footprints and construction squares keep their original size.
-- The stern bridge sits directly on the top deck and follows its forward offset. Adding decks moves it to the new top deck; lower-deck cutaways omit the bridge, with no support tower passing through them.
+- The stern bridge sits directly on the top deck and follows its deck offset. Adding decks moves it to the new top deck; lower-deck cutaways omit the bridge, with no support tower passing through them.
 - Responsive WebGL viewport: right-drag to pan, Alt + left-drag or middle-drag to orbit, scroll to zoom, and `V` to reset the view.
 - In drydock, `R` rotates the room/furniture preview clockwise by 90 degrees. Rotate a dragged room footprint before releasing, or rotate copied rooms (including walls and doors) before pasting with `Ctrl+V`. Furnishing orientation is saved with the layout.
 - Keyboard shortcuts: `Q`/`E` or Page Down/Up for decks, `Space` to pause, `1`/`2` for speed, `O` for overlays, and `Esc` to cancel/select.

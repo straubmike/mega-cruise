@@ -47,6 +47,29 @@ export type LegacyStaffRole = StaffRole | 'busboy';
 
 export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan';
 
+/** Ship-local state. Money, debt, achievements and progression belong to the company. */
+export interface OwnedShip {
+  id: string;
+  berth: number;
+  vesselClassId: VesselClassId;
+  hullWidth: number;
+  hullHeight: number;
+  deckCount: number;
+  rooms: RoomInstance[];
+  staff: StaffMember[];
+  stats: PassengerStats;
+  completedRefits: string[];
+  smartManagerEnabled: boolean;
+  selectedRoute: string[];
+  selectedCruiseLength: CruiseLengthId;
+  activeFlag: FlagId;
+  maritimeHeat: number;
+  nextRoomSeq: number;
+  nextStaffSeq: number;
+}
+
+export type FleetShip = Pick<OwnedShip, 'id' | 'berth' | 'vesselClassId' | 'hullWidth' | 'hullHeight' | 'deckCount'>;
+
 export type ProgressionTier = 1 | 2 | 3 | 4;
 
 export interface TierUnlockDef {
@@ -478,6 +501,8 @@ export interface LogEntry {
 }
 
 export interface SimSnapshot {
+  activeShipId: string;
+  fleet: FleetShip[];
   phase: VoyagePhase;
   voyageNumber: number;
   funds: number;

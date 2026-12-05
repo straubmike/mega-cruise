@@ -258,6 +258,9 @@ export class ShipRenderer {
   }
 
   private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0): void {
+    const posts = new Set<string>();
+    const runs: THREE.CurvePath<THREE.Vector2>[] = [];
+    let previousEnd: THREE.Vector2 | undefined;
     const gaps = glazingRailGaps(walls);
     if (gateX !== null) gaps.push({ minX: gateX - BOARDING_WIDTH / 2, maxX: gateX + BOARDING_WIDTH / 2,
       minZ: SHIP_RAIL_Z - 0.01, maxZ: SHIP_RAIL_Z + 0.01 });
@@ -265,11 +268,21 @@ export class ShipRenderer {
     for (let i = 0; i < path.length - 1; i++) {
       const p = path[i], q = path[i + 1];
       for (const [from, to] of visibleRailSegments(new THREE.Vector2(p.x, -p.y), new THREE.Vector2(q.x, -q.y), gaps)) {
-        const steps = Math.ceil(from.distanceTo(to) / 0.7);
-        for (let k = 0; k < steps; k++) {
-          const start = from.clone().lerp(to, k / steps), end = from.clone().lerp(to, (k + 1) / steps);
-          this.rail(start.x + offsetX, start.y, end.x + offsetX, end.y, elevation);
-        }
+        if (from.distanceToSquared(to) < 1e-12) continue;
+        if (!previousEnd || previousEnd.distanceToSquared(from) > 1e-12) runs.push(new THREE.CurvePath<THREE.Vector2>());
+        runs[runs.length - 1].add(new THREE.LineCurve(from, to));
+        this.rail(from.x + offsetX, from.y, to.x + offsetX, to.y, elevation);
+        previousEnd = to;
+      }
+    }
+    // Space uprights along continuous runs, retaining end posts at every gate/glazing cut.
+    for (const run of runs) {
+      for (const point of run.getSpacedPoints(Math.max(1, Math.ceil(run.getLength() / 0.7)))) {
+        const x = point.x + offsetX, z = point.y;
+        const key = `${Math.round(x * 1e6)},${Math.round(z * 1e6)}`;
+        if (posts.has(key)) continue;
+        posts.add(key);
+        this.assets.box(this.hull, x, elevation + 0.19, z, 0.027, 0.38, 0.027, 0xe2e4d7, 0.35);
       }
     }
   }
@@ -281,7 +294,6 @@ export class ShipRenderer {
       const rail = this.assets.box(this.hull, (x + nx) / 2, elevation + h, (z + nz) / 2, length + 0.025, 0.026, 0.026, h > 0.3 ? 0xd0b682 : 0xe2e4d7, 0.35);
       rail.rotation.y = yaw;
     }
-    this.assets.box(this.hull, x, elevation + 0.19, z, 0.027, 0.38, 0.027, 0xe2e4d7, 0.35);
   }
 
   redrawWalls(deck: DeckManager): void {
@@ -485,5 +497,11 @@ export class ShipRenderer {
     this.floorGeometry.dispose();
     this.transparentMaterials.forEach((material) => material.dispose());
     this.ghostMaterials.forEach((material) => material.dispose());
+  }
+
+  /** Leave an inactive ship free of construction previews, overlays and selection labels. */
+  clearInteraction(): void {
+    [this.overlays, this.labels, this.preview, this.selection].forEach((group) => this.assets.clear(group));
+    this.labelSignature = '';
   }
 }

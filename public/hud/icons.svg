@@ -33,4 +33,8 @@
   <symbol id="gift" viewBox="0 0 24 24"><path d="M4 10h16v12H4Z" fill="url(#pink)"/><path d="M2 7h20v5H2Z" fill="#ff91f3"/><path d="M12 7v15m0-15C3 8 4-1 9 3l3 4c9 1 8-8 3-4Z" stroke="#fbd5ff" stroke-width="2"/></symbol>
   <symbol id="log" viewBox="0 0 24 24"><path d="M4 2h16v20H4Z" fill="url(#gold)"/><path d="M7 3v18m3-14h7m-7 4h7m-7 4h5" stroke="#5e4800" stroke-width="1.7"/></symbol>
   <symbol id="chat" viewBox="0 0 24 24"><path d="M3 3h18v14H10l-5 5v-5H3Z" fill="url(#silver)"/><path d="M7 7h10M7 11h8" stroke="#153346" stroke-width="1.6"/></symbol>
+  <symbol id="boat-starter" viewBox="0 0 40 28"><path d="M3 18h34l-5 6H9Z" fill="url(#cyan)"/><path d="M11 11h17v7H11Z" fill="url(#silver)"/><path d="M22 7h4v4h-4Z" fill="url(#gold)"/><path d="M14 14h3m4 0h3M5 26h29" stroke="#7eeaff" stroke-width="1.6"/></symbol>
+  <symbol id="boat-party" viewBox="0 0 40 28"><path d="M2 18h36l-6 6H8Z" fill="url(#cyan)"/><path d="M7 12h26v6H7Zm4-5h17v5H11Z" fill="url(#silver)"/><path d="M23 3h4v4h-4Z" fill="url(#gold)"/><path d="M10 15h19M14 10h10M5 26h29" stroke="#43cbea" stroke-width="1.6"/></symbol>
+  <symbol id="boat-liner" viewBox="0 0 40 28"><path d="M2 18h36l-5 6H7Z" fill="url(#cyan)"/><path d="M5 13h29v5H5Zm3-5h22v5H8Zm5-4h13v4H13Z" fill="url(#silver)"/><path d="M20 1h4v3h-4Z" fill="url(#gold)"/><path d="M8 16h23M11 11h16M16 6h7M5 26h29" stroke="#43cbea" stroke-width="1.4"/></symbol>
+  <symbol id="boat-mega" viewBox="0 0 40 28"><path d="M1 18h38l-5 6H6Z" fill="url(#gold)"/><path d="M4 14h31v4H4Zm2-4h27v4H6Zm3-4h21v4H9Zm4-4h13v4H13Z" fill="url(#silver)"/><path d="M7 16h25M9 12h21M12 8h15M16 4h7M5 26h29" stroke="#43cbea" stroke-width="1.2"/></symbol>
 </svg>

@@ -18,8 +18,12 @@ export function shipOutline(width: number, height: number, pointedBow = true): T
     shape.bezierCurveTo(width + length * 0.12, -top, width + length * 0.66, -center + height * 0.12, width + length, -center);
     shape.bezierCurveTo(width + length * 0.66, -center - height * 0.12, width + length * 0.12, -bottom, width - 0.4, -bottom);
   } else {
-    shape.lineTo(width - 0.5, -top);
-    shape.lineTo(width - 0.5, -bottom);
+    // Keep the radius within the side overhang so every front build cell still fits.
+    const front = width - 0.5, radius = 0.22;
+    shape.lineTo(front - radius, -top);
+    shape.quadraticCurveTo(front, -top, front, -top - radius);
+    shape.lineTo(front, -bottom + radius);
+    shape.quadraticCurveTo(front, -bottom, front - radius, -bottom);
   }
   shape.lineTo(-0.6, -bottom);
   shape.quadraticCurveTo(-1.85, -bottom, -1.85, -center);

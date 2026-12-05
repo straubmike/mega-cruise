@@ -541,6 +541,23 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .left-rail.collapsed { display: none; }
 
+.fleet-selector {
+  flex-shrink: 0;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  background: rgba(20, 33, 49, 0.96);
+}
+.fleet-selector-head { display: flex; justify-content: space-between; font-size: 0.75rem; font-weight: 700; margin-bottom: 6px; }
+.fleet-selector-head span, .fleet-hint { color: #a6bbd0; font-size: 0.65rem; font-weight: 400; }
+.boat-selector-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-height: 164px; overflow-y: auto; padding: 3px; }
+.boat-select-btn { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; height: 50px; padding: 5px 10px 3px; border-radius: 7px; }
+.boat-select-btn .hud-icon { width: 44px; height: 34px; }
+.boat-select-btn.active { border-color: #00e9aa; background: #064538; box-shadow: inset 0 0 8px #008b69, 0 0 4px #00d89d; }
+.boat-berth-number { position: absolute; top: 2px; right: 5px; font-size: 0.65rem; font-weight: 800; color: #a6bbd0; }
+.boat-select-btn.active .boat-berth-number { color: #5cffc8; }
+.fleet-current-name { margin-top: 5px; font-size: 0.68rem; font-weight: 600; }
+.fleet-hint { margin-top: 6px; line-height: 1.4; }
+
 .rail-head {
   display: flex;
   align-items: center;
