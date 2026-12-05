@@ -82,7 +82,7 @@ export class ThreeAssets {
       geometries.forEach((item) => item.dispose());
       if (!geometry) continue;
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = true;
+      mesh.castShadow = !material.transparent;
       mesh.receiveShadow = true;
       mesh.userData.ownedGeometry = true;
       group.add(mesh);

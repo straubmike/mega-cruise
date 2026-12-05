@@ -26,10 +26,10 @@ export class GridInteraction {
   }
 
   static getCellAtPointer(pointer: GridPointer, camera: THREE.Camera, canvas: HTMLCanvasElement,
-    width: number, height: number, elevation: number): { x: number; y: number } | null {
+    width: number, height: number, elevation: number, originX = 0): { x: number; y: number } | null {
     const point = this.worldPoint(pointer, camera, canvas, elevation);
     if (!point) return null;
-    const x = Math.floor(point.x + 0.5);
+    const x = Math.floor(point.x - originX + 0.5);
     const y = Math.floor(point.z + 0.5);
     return x >= 0 && y >= 0 && x < width && y < height ? { x, y } : null;
   }

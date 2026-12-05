@@ -1,4 +1,4 @@
-import { StairMode, WallEdge } from '@/core/DeckManager';
+import { isSlantedWall, isTintedWall, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
@@ -44,6 +44,7 @@ import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 export type HudToolMode = 'select' | 'wall' | 'door' | 'stairs' | 'build' | 'demolish' | 'copy';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones' | 'settings';
 type BottomMenuId =
+  | 'walls'
   | 'cabins'
   | 'food'
   | 'fun'
@@ -92,6 +93,15 @@ const STAIR_OPTIONS: {
   },
 ];
 
+const WALL_OPTIONS: { id: WallStyle; name: string; accent: string; detail: string }[] = [
+  { id: 'solid', name: 'Solid Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with brass trim. Separates rooms and blocks passage.' },
+  { id: 'window_wall', name: 'Glass Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with a clear inset window and slim brass frame.' },
+  { id: 'glass', name: 'Full Glass', accent: '#8ccbd6', detail: 'Low, clear frameless glass with slim brass top and bottom edges.' },
+  { id: 'slanted_glass', name: 'Slanted Glass', accent: '#5bafc5', detail: 'Low, sloping frameless glass. Matching glass end pieces automatically enclose each run.' },
+  { id: 'tinted_glass', name: 'Tinted Full Glass', accent: '#294d60', detail: 'Low, frameless glass with a dark blue smoke tint and slim brass edges.' },
+  { id: 'slanted_tinted_glass', name: 'Slanted Tinted Glass', accent: '#24485b', detail: 'Low, sloping smoke-tinted glass with matching tinted end pieces. No interior bars.' },
+];
+
 const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; sub: string; ids: RoomTypeId[] }> = {
   cabins: {
     title: 'Cabins & Crew Quarters (Drag Zone → Upgrade In-Place!)',
@@ -120,7 +130,7 @@ export interface HudBridge {
   onDeckUp: () => void;
   onDeckDown: () => void;
   onSelectDeck: (z: number) => void;
-  onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId, stairMode?: StairMode) => void;
+  onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId, stairMode?: StairMode, wallStyle?: WallStyle) => void;
   getSelectedCell: () => { x: number; y: number } | null;
   getOverlayMode: () => OverlayMode;
   onSetOverlay: (mode: OverlayMode) => void;
@@ -140,6 +150,7 @@ export class SimHud {
   private toolMode: HudToolMode = 'select';
   private selectedBuildRoom: RoomTypeId = 'bunk';
   private selectedStairMode: StairMode = 'column';
+  private selectedWallStyle: WallStyle = 'solid';
 
   private lastSnap: SimSnapshot | null = null;
   private expandedCrew = new Set<string>();
@@ -248,14 +259,6 @@ export class SimHud {
     document.getElementById('dock-tool-select')?.addEventListener('click', () => {
       this.toolMode = 'select';
       this.bridge.onSelectTool('select');
-      this.forceRefresh();
-    }, { signal });
-
-    document.getElementById('dock-tool-wall')?.addEventListener('click', () => {
-      this.toolMode = 'wall';
-      this.openTopMenu = null;
-      this.openBottomMenu = null;
-      this.bridge.onSelectTool('wall');
       this.forceRefresh();
     }, { signal });
 
@@ -432,6 +435,7 @@ export class SimHud {
       tool: this.toolMode,
       buildRoom: this.selectedBuildRoom,
       stairMode: this.selectedStairMode,
+      wallStyle: this.selectedWallStyle,
       deck,
       stars: snap.stars,
       voyage: snap.voyageNumber,
@@ -624,7 +628,7 @@ export class SimHud {
     this.setTextCached('dock-deck-size', `${deck.width}×${deck.height}`);
 
     document.getElementById('dock-tool-select')?.classList.toggle('active', this.toolMode === 'select');
-    document.getElementById('dock-tool-wall')?.classList.toggle('active', this.toolMode === 'wall');
+    document.getElementById('dock-tool-wall')?.classList.toggle('active', this.toolMode === 'wall' || this.openBottomMenu === 'walls');
     document.getElementById('dock-tool-door')?.classList.toggle('active', this.toolMode === 'door');
     document
       .getElementById('dock-tool-stairs')
@@ -703,7 +707,8 @@ export class SimHud {
         );
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-text', 'Wall Tool — click start & end for straight wall · Shift+click wall (or use Clear) to delete');
+        const name = WALL_OPTIONS.find((option) => option.id === this.selectedWallStyle)!.name;
+        this.setTextCached('active-tool-text', `${name} — click start & end for a straight run · place over a wall to change its panel · Shift+click or Clear to delete`);
       } else if (this.toolMode === 'door') {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
@@ -1508,9 +1513,9 @@ export class SimHud {
               ${snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Tier ${v.tier}/4</span>`}
             </div>
             <div class="card-meta">
-              Deck Size ${snap.hullWidth}×${snap.hullHeight} (max ${v.maxWidth}×${v.maxHeight}) · ${snap.deckCount}/${v.maxDecks} Decks · ${snap.capacity}/${v.maxCapacity} Max Guests
+              Top Deck ${snap.hullWidth}×${snap.hullHeight} (max ${v.maxWidth}×${v.maxHeight}) · ${snap.deckCount}/${v.maxDecks} Decks · ${snap.capacity}/${v.maxCapacity} Max Guests
             </div>
-            <div class="card-sub">${v.tagline}</div>
+            <div class="card-sub">${v.tagline} Each new top deck keeps its full length and starts with tinted bow glass. Every lower deck gains a bow row with slanted tinted windows.</div>
             <div class="row" style="margin-top:6px;">
               <button type="button" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>
                 ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${widenCost.toLocaleString()}${snap.builderDiscountPct > 0 ? ` · -${snap.builderDiscountPct}%` : ''})`}
@@ -1655,6 +1660,29 @@ export class SimHud {
 
   private renderBottomMenuHtml(snap: SimSnapshot, menu: BottomMenuId): string {
     const inDrydock = snap.phase === 'drydock';
+
+    if (menu === 'walls') {
+      const cards = WALL_OPTIONS.map((opt) => {
+        const glass = opt.id !== 'solid' && opt.id !== 'window_wall';
+        const slant = isSlantedWall(opt.id);
+        const tinted = isTintedWall(opt.id);
+        return `<button type="button" class="card clickable ${this.toolMode === 'wall' && this.selectedWallStyle === opt.id ? 'selected' : ''} ${!inDrydock ? 'dim' : ''}"
+          data-build-wall="${opt.id}" ${!inDrydock ? 'disabled' : ''}>
+          <svg viewBox="0 0 140 70" width="140" height="70" aria-hidden="true" style="display:block;margin:0 auto 8px">
+            <path d="M15 62H126L109 68H4Z" fill="#567875" opacity=".3"/>
+            <path d="M20 60L${slant ? 36 : 20} ${glass ? 28 : 8}H${slant ? 122 : 106}L106 60Z" fill="${opt.accent}" fill-opacity="${tinted ? '.85' : glass ? '.4' : '1'}"/>
+            ${opt.id === 'window_wall' ? '<rect x="36" y="21" width="54" height="23" fill="#8ccbd6" fill-opacity=".65" stroke="#d0b47c" stroke-width="2"/>' : ''}
+            <path d="M${slant ? 36 : 20} ${glass ? 28 : 8}H${slant ? 122 : 106}" stroke="#d0b47c" stroke-width="3"/>
+            <path d="M20 60H106" stroke="#d0b47c" stroke-width="5"/>
+          </svg>
+          <div class="card-head"><span class="swatch" style="background:${opt.accent}"></span><strong>${opt.name}</strong><span class="price">FREE</span></div>
+          <div class="card-sub">${opt.detail}</div></button>`;
+      }).join('');
+      return `<div class="drawer-header"><div><h3>Walls &amp; Glass Panels</h3>
+        <p class="drawer-sub">${inDrydock ? 'Choose a panel, then click the start and end of a straight wall. Glass panels also block passage.' : 'Return to Drydock to build walls and windows.'}</p></div>
+        <button type="button" class="drawer-close" data-close-drawer>✕</button></div>
+        <div class="submenu-grid">${cards}</div>`;
+    }
 
     if (menu === 'stairs') {
       const cards = STAIR_OPTIONS.map((opt) => {
@@ -2171,6 +2199,16 @@ export class SimHud {
         this.selectedStairMode = mode;
         this.openBottomMenu = null;
         this.bridge.onSelectTool('stairs', undefined, mode);
+        this.forceRefresh();
+      });
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-build-wall]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedWallStyle = btn.dataset.buildWall as WallStyle;
+        this.toolMode = 'wall';
+        this.openBottomMenu = null;
+        this.bridge.onSelectTool('wall', undefined, undefined, this.selectedWallStyle);
         this.forceRefresh();
       });
     });

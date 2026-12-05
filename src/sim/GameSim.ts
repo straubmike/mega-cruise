@@ -213,7 +213,7 @@ export class GameSim {
         if (!accessCells.some((c) => c.x === gw.x && c.y === gw.y)) accessCells.push(gw);
       }
       const data = computeDeckOverlayData(
-        this.hullWidth,
+        this.getDeckWidth(z),
         this.hullHeight,
         z,
         roomsOnDeck,
@@ -579,6 +579,11 @@ export class GameSim {
     return { x: Math.floor(this.hullWidth / 2), y: 0 };
   }
 
+  /** Lower decks gain bow rows so an added upper deck retains its full length. */
+  getDeckWidth(z: number): number {
+    return this.hullWidth + this.deckCount - 1 - z;
+  }
+
   getHallwayReport(): HallwayReport {
     const gangwayCell = this.getGangwayCell();
     const connectedRoomIds: string[] = [];
@@ -595,7 +600,7 @@ export class GameSim {
       } else {
         connectedRoomIds.push(...roomsOnDeck.map((r) => r.id));
         const usedCells = roomsOnDeck.reduce((s, r) => s + r.cells.length, 0);
-        hallwayTileCount += Math.max(0, this.hullWidth * this.hullHeight - usedCells);
+        hallwayTileCount += Math.max(0, this.getDeckWidth(z) * this.hullHeight - usedCells);
       }
     }
 
@@ -1231,7 +1236,7 @@ export class GameSim {
     const maxX = Math.max(x0, x1);
     const minY = Math.min(y0, y1);
     const maxY = Math.max(y0, y1);
-    if (minX < 0 || minY < 0 || maxX >= this.hullWidth || maxY >= this.hullHeight) {
+    if (z < 0 || z >= this.deckCount || minX < 0 || minY < 0 || maxX >= this.getDeckWidth(z) || maxY >= this.hullHeight) {
       return { ok: false, message: 'The rotated room must fit entirely on the deck.' };
     }
     if (minX === maxX && minY === maxY) {
@@ -1395,6 +1400,9 @@ export class GameSim {
     expandCabin = false,
     rotation: PlacementRotation = 0
   ): { ok: boolean; message?: string } {
+    if (z < 0 || z >= this.deckCount || x < 0 || y < 0 || x >= this.getDeckWidth(z) || y >= this.hullHeight) {
+      return { ok: false, message: 'The room must fit entirely on the deck.' };
+    }
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Return to Drydock before building rooms.' };
     }
@@ -1505,6 +1513,9 @@ export class GameSim {
       return { ok: false, message: this.accessBlockMessage(z, true) };
     }
     for (const c of placeCells) {
+      if (z < 0 || z >= this.deckCount || c.x < 0 || c.y < 0 || c.x >= this.getDeckWidth(z) || c.y >= this.hullHeight) {
+        return { ok: false, message: 'Copied rooms must fit entirely on the deck.' };
+      }
       if (this.isAccessReserved(c.x, c.y, z)) {
         return { ok: false, message: this.accessBlockMessage(z, false) };
       }
@@ -1817,7 +1828,7 @@ export class GameSim {
     this.funds -= deckCost;
     this.deckCount += 1;
     this.deckCallbacks.onAddDeck();
-    this.pushLog(`Stamped Deck ${this.deckCount} onto your ${v.name} (-$${deckCost})!`, 'good');
+    this.pushLog(`Added Deck ${this.deckCount} with tinted bow glass; extended lower decks with slanted tinted windows (-$${deckCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };

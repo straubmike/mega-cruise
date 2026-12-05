@@ -1,13 +1,17 @@
 import * as THREE from 'three';
-import { DeckManager, WallEdge } from '@/core/DeckManager';
+import { DeckManager, isSlantedWall, WallSegment } from '@/core/DeckManager';
 import { ROOM_CATALOG, staffBunksForRoom } from '@/sim/data/catalog';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { DeckMaterials } from '@/systems/DeckMaterials';
 import { RoomModels } from '@/systems/RoomModels';
-import { DECK_HEIGHT, deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { PanelEnds, slantedPanelEnds, WallPanels } from '@/systems/WallPanels';
+import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
+import { bowLength, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
+import { buildSternBridge } from '@/systems/SternBridge';
 
-export interface EdgeCell { x: number; y: number; edge: WallEdge }
+export type EdgeCell = WallSegment;
 export interface HighlightCell { x: number; y: number; color: number }
 export interface PlacementPreview { typeId: RoomTypeId; rotation: PlacementRotation; cells: { x: number; y: number; rotation?: PlacementRotation }[] }
 
@@ -25,6 +29,7 @@ export class ShipRenderer {
   private selection = new THREE.Group();
   private materials: DeckMaterials;
   private models: RoomModels;
+  private panels: WallPanels;
   private hullSignature = '';
   private roomSignature = '';
   private labelSignature = '';
@@ -32,12 +37,19 @@ export class ShipRenderer {
   private transparentMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private ghostMaterials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
   private elevation = deckElevation(0);
+  private activeGlazing: EdgeCell[] = [];
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.materials = new DeckMaterials(assets);
     this.models = new RoomModels(assets);
+    this.panels = new WallPanels(assets);
     this.floorGeometry.rotateX(-Math.PI / 2);
     this.gangway.name = 'gangway-marker';
+    this.root.name = 'ship-renderer';
+    this.hull.name = 'ship-hull';
+    this.floors.name = 'ship-floors';
+    this.rooms.name = 'ship-rooms';
+    this.walls.name = 'ship-walls';
     this.root.add(this.hull, this.floors, this.rooms, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway);
     scene.add(this.root);
   }
@@ -52,7 +64,7 @@ export class ShipRenderer {
     const signature = `${deck.getWidth()},${deck.getHeight()},${deck.getActiveDeck()},${deck.getDeckCount()}|${stairsSig}`;
     if (signature !== this.hullSignature) {
       this.hullSignature = signature;
-      this.buildHull(deck.getWidth(), deck.getHeight(), deck.getActiveDeck());
+      this.buildHull(deck);
       this.buildFloor(deck);
       this.roomSignature = '';
       this.labelSignature = '';
@@ -64,17 +76,27 @@ export class ShipRenderer {
 
   redrawRooms(deck: DeckManager, snap: SimSnapshot): void {
     this.elevation = deckElevation(deck.getActiveDeck());
-    const rooms = snap.rooms.filter((room) => room.z === deck.getActiveDeck());
-    const signature = `${this.elevation}|` + rooms.map((r) => `${r.id}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y},${c.rotation ?? ''}`).join('/')}`).join(';');
+    const rooms = snap.rooms.filter((room) => room.z <= deck.getActiveDeck());
+    const signature = `${this.elevation}|` + rooms.map((r) => `${r.id}:${r.z}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y},${c.rotation ?? ''}`).join('/')}`).join(';');
     if (signature === this.roomSignature) return;
     this.roomSignature = signature;
     this.assets.clear(this.rooms);
-    this.rooms.position.y = this.elevation;
-    const tiles = new Map<RoomTypeId, { x: number; y: number }[]>();
+    this.rooms.position.y = 0;
+    const deckGroups = new Map<number, THREE.Group>();
+    const tiles = new Map<string, { parent: THREE.Group; type: RoomTypeId; cells: { x: number; y: number }[] }>();
     for (const room of rooms) {
-      let list = tiles.get(room.typeId);
-      if (!list) tiles.set(room.typeId, list = []);
-      list.push(...room.cells);
+      let parent = deckGroups.get(room.z);
+      if (!parent) {
+        parent = new THREE.Group();
+        parent.name = `deck-rooms-${room.z}`;
+        parent.position.y = deckElevation(room.z);
+        this.rooms.add(parent);
+        deckGroups.set(room.z, parent);
+      }
+      const key = `${room.z}:${room.typeId}`;
+      let floor = tiles.get(key);
+      if (!floor) tiles.set(key, floor = { parent, type: room.typeId, cells: [] });
+      floor.cells.push(...room.cells);
       const cells = new Set(room.cells.map((cell) => `${cell.x},${cell.y}`));
       room.cells.forEach((cell, index) => {
         for (const [dx, dy, edge] of [[0, -1, 0], [1, 0, 1], [0, 1, 2], [-1, 0, 3]]) {
@@ -82,17 +104,17 @@ export class ShipRenderer {
             const x = cell.x + dx * 0.48;
             const z = cell.y + dy * 0.48;
             const horizontal = edge === 0 || edge === 2;
-            this.assets.box(this.rooms, x, 0.035, z, horizontal ? 0.99 : 0.035, 0.055,
+            this.assets.box(parent!, x, 0.035, z, horizontal ? 0.99 : 0.035, 0.055,
               horizontal ? 0.035 : 0.99, room.typeId === 'pool' ? 0xeee4c9 : ROOM_CATALOG[room.typeId].accentColor);
           }
         }
         const isCabin = ROOM_CATALOG[room.typeId].category === 'cabin' || room.typeId === 'staff_cabin';
         const showFurniture = room.typeId !== 'hallway' && (isCabin ? index === 0 : cell.rotation !== undefined || (room.typeId === 'pool' ? index % 4 === 0 : room.cells.length <= 2 || index % 2 === 0));
-        if (showFurniture) this.models.build(room.typeId, this.rooms, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0);
+        if (showFurniture) this.models.build(room.typeId, parent!, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0);
       });
     }
     this.assets.batch(this.rooms);
-    for (const [type, cells] of tiles) this.addTiles(this.rooms, cells, this.materials.room(type), 0.018);
+    for (const { parent, type, cells } of tiles.values()) this.addTiles(parent, cells, this.materials.room(type), 0.018);
   }
 
   private addTiles(parent: THREE.Group, cells: { x: number; y: number }[], material: THREE.Material, y: number): void {
@@ -110,65 +132,57 @@ export class ShipRenderer {
   private buildFloor(deck: DeckManager): void {
     this.assets.clear(this.floors);
     this.assets.clear(this.gangway);
-    this.floors.position.y = this.elevation;
+    this.floors.position.y = 0;
     this.gangway.position.y = this.elevation;
+    for (let z = 0; z <= deck.getActiveDeck(); z++) this.buildDeckFloor(deck, z);
+  }
+
+  private buildDeckFloor(deck: DeckManager, z: number): void {
+    const floor = new THREE.Group();
+    floor.name = `deck-floor-${z}`;
+    floor.position.y = deckElevation(z);
+    this.floors.add(floor);
+    const width = deck.getWidth(z), height = deck.getHeight();
     const cells: { x: number; y: number }[] = [];
-    for (let x = 0; x < deck.getWidth(); x++) for (let y = 0; y < deck.getHeight(); y++) cells.push({ x, y });
-    this.addTiles(this.floors, cells, this.materials.teak, 0);
+    for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) cells.push({ x, y });
+    this.addTiles(floor, cells, this.materials.teak, 0);
     // Thin grid seams keep construction readable without dominating the deck artwork.
     const vertices: number[] = [];
-    for (let x = 0; x <= deck.getWidth(); x++) vertices.push(x - 0.5, 0.008, -0.5, x - 0.5, 0.008, deck.getHeight() - 0.5);
-    for (let y = 0; y <= deck.getHeight(); y++) vertices.push(-0.5, 0.008, y - 0.5, deck.getWidth() - 0.5, 0.008, y - 0.5);
+    for (let x = 0; x <= width; x++) vertices.push(x - 0.5, 0.008, -0.5, x - 0.5, 0.008, height - 0.5);
+    for (let y = 0; y <= height; y++) vertices.push(-0.5, 0.008, y - 0.5, width - 0.5, 0.008, y - 0.5);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x8e7658, transparent: true, opacity: 0.27 }));
     lines.userData.ownedGeometry = lines.userData.ownedMaterial = true;
-    this.floors.add(lines);
+    floor.add(lines);
     const gangway = deck.getGangwayCell();
-    const z = deck.getActiveDeck();
     // #24: orange drydock-only gangway marker on D0 (separate group, toggled by phase).
-    if (z === 0) {
+    if (z === 0 && deck.getActiveDeck() === 0) {
       this.cell(this.gangway, gangway.x, gangway.y, 0xff8c24, 0.65, 0.08).renderOrder = 6;
       const label = this.assets.label('GANGWAY', '#ffad5c', 1.15);
       label.position.set(gangway.x, 0.4, gangway.y);
       this.gangway.add(label);
-      this.cell(this.floors, gangway.x, gangway.y, 0xd3ac58, 0.28, 0.023);
+      this.cell(floor, gangway.x, gangway.y, 0xd3ac58, 0.28, 0.023);
     }
     // #25: player-placed stairs tint + mesh on every stair cell.
     for (const stair of deck.getStairsOnDeck(z)) {
-      this.cell(this.floors, stair.x, stair.y, 0xd3ac58, 0.28, 0.023);
-      this.drawStairMesh(stair.x, stair.y, stair.graphic);
+      this.cell(floor, stair.x, stair.y, 0xd3ac58, 0.28, 0.023);
+      this.drawStairMesh(floor, stair.x, stair.y, stair.graphic);
     }
     // Legacy mid-bow shaft on upper decks (empty reserved walkway) until the player places stairs.
-    if (z > 0 && !deck.hasStair(gangway.x, gangway.y)) {
-      this.cell(this.floors, gangway.x, gangway.y, 0xd3ac58, 0.22, 0.02);
+    if (z > 0 && !deck.hasStair(gangway.x, gangway.y, z)) {
+      this.cell(floor, gangway.x, gangway.y, 0xd3ac58, 0.22, 0.02);
     }
   }
 
-  private drawStairMesh(x: number, y: number, graphic: 'column' | 'up_down' | 'up' | 'down'): void {
+  private drawStairMesh(parent: THREE.Group, x: number, y: number, graphic: 'column' | 'up_down' | 'up' | 'down'): void {
     const steps = graphic === 'down' ? 5 : 7;
     const stepH = graphic === 'up' || graphic === 'up_down' || graphic === 'column' ? 0.105 : 0.08;
     const startY = graphic === 'down' ? y - 0.2 : y - 0.35;
     for (let i = 0; i < steps; i++) {
       const rise = graphic === 'down' ? (steps - 1 - i) * 0.055 + 0.04 : i * 0.065 + 0.04;
-      this.assets.box(this.floors, x, rise, startY + i * stepH, 0.65, 0.08, 0.1, 0xd8d5c2);
+      this.assets.box(parent, x, rise, startY + i * stepH, 0.65, 0.08, 0.1, 0xd8d5c2);
     }
-  }
-
-  private outline(width: number, height: number): THREE.Shape {
-    // The complete rectangular gameplay grid sits inside a curved, non-buildable bow/stern apron.
-    const shape = new THREE.Shape();
-    const top = -0.72;
-    const bottom = height - 0.28;
-    const center = (height - 1) / 2;
-    shape.moveTo(-0.6, -top);
-    shape.lineTo(width - 0.4, -top);
-    shape.bezierCurveTo(width + 0.6, -top, width + 1.95, -center + height * 0.16, width + 2.15, -center);
-    shape.bezierCurveTo(width + 1.95, -center - height * 0.16, width + 0.6, -bottom, width - 0.4, -bottom);
-    shape.lineTo(-0.6, -bottom);
-    shape.quadraticCurveTo(-1.85, -bottom, -1.85, -center);
-    shape.quadraticCurveTo(-1.85, -top, -0.6, -top);
-    return shape;
   }
 
   private shell(shape: THREE.Shape, base: number, height: number, color: number): void {
@@ -182,60 +196,40 @@ export class ShipRenderer {
     this.hull.add(mesh);
   }
 
-  private buildHull(width: number, height: number, activeDeck: number): void {
+  private buildHull(deckManager: DeckManager): void {
+    const width = deckManager.getWidth(0), height = deckManager.getHeight();
+    const activeDeck = deckManager.getActiveDeck();
     const a = this.assets;
     a.clear(this.hull);
-    const shape = this.outline(width, height);
-    this.shell(shape, -0.48, 0.68, 0x193b50);
+    const shape = shipOutline(width, height);
+    const underwater = new THREE.Mesh(underwaterHullGeometry(width, height), a.material(0xa54332, 0.08, 0.65));
+    underwater.name = 'red-underwater-hull';
+    underwater.castShadow = underwater.receiveShadow = true;
+    underwater.userData.ownedGeometry = true;
+    this.hull.add(underwater);
+    // The navy boot top meets the red antifouling paint at the actual water surface.
+    this.shell(shape, HULL_WATERLINE_Y + 0.035, 0.2 - (HULL_WATERLINE_Y + 0.035), 0x193b50);
     this.shell(shape, 0.19, 0.055, 0xc5a264);
     this.shell(shape, 0.26, 0.55, 0xe4e4d5);
     this.shell(shape, 0.79, 0.06, 0xc4ae87);
-    for (let deck = 0; deck < activeDeck; deck++) {
-      const y = deckElevation(deck);
-      this.shell(shape, y - 0.015, DECK_HEIGHT - 0.1, 0xe9e8da);
-      this.shell(shape, y + DECK_HEIGHT - 0.18, 0.09, 0x34576a);
-      for (let x = 0; x < width; x++) {
-        for (const z of [-0.755, height - 0.245]) {
-          a.box(this.hull, x, y + 0.62, z, 0.6, 0.42, 0.045, 0x2a6174, 0.2);
-          a.box(this.hull, x, y + 0.64, z + (z < 0 ? -0.03 : 0.03), 0.5, 0.29, 0.02, 0x9dc2bc, 0.35);
-        }
-      }
+    // Each added level is the same thin deck plate with its actual build layout above it.
+    for (let z = 1; z <= activeDeck; z++) {
+      this.shell(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z) - 0.14, 0.095, 0xd6c39d);
     }
-    if (activeDeck > 0) this.shell(shape, this.elevation - 0.14, 0.095, 0xd6c39d);
-    // Nautical handrails follow the curved silhouette, leaving the gangway entrance open.
-    const path = shape.getPoints(32);
-    const gateX = Math.floor(width / 2);
-    for (let i = 0; i < path.length; i++) {
-      const p = path[i];
-      const q = path[(i + 1) % path.length];
-      if (Math.abs(p.x - q.x) > 2) {
-        const length = p.distanceTo(q);
-        const steps = Math.ceil(length / 0.7);
-        for (let k = 0; k < steps; k++) {
-          const t = k / steps;
-          const next = (k + 1) / steps;
-          const px = THREE.MathUtils.lerp(p.x, q.x, t);
-          const pz = -THREE.MathUtils.lerp(p.y, q.y, t);
-          const nx = THREE.MathUtils.lerp(p.x, q.x, next);
-          const nz = -THREE.MathUtils.lerp(p.y, q.y, next);
-          if (pz < 0 && Math.abs((px + nx) / 2 - gateX) < 0.7) continue;
-          this.rail(px, pz, nx, nz);
-        }
-      } else this.rail(p.x, -p.y, q.x, -q.y);
+    // Keep the exposed foredeck enclosed even when an upper cutaway is selected.
+    this.outlineRails(shape, deckElevation(0), deckManager.getGangwayCell().x);
+    for (let z = 1; z <= activeDeck; z++) {
+      this.outlineRails(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z), null, deckManager.getWidth(z) - 0.5);
     }
     // Stern wheelhouse and radar create a recognizable vessel silhouette.
     const center = (height - 1) / 2;
-    a.box(this.hull, -1.05, this.elevation + 0.31, center, 0.92, 0.62, Math.max(1.7, height * 0.45), 0xecebdd);
-    a.box(this.hull, -0.565, this.elevation + 0.42, center, 0.035, 0.28, Math.max(1.5, height * 0.4), 0x386d7c, 0.25);
-    a.box(this.hull, -1.05, this.elevation + 0.66, center, 1.08, 0.1, Math.max(1.9, height * 0.49), 0xe9e5d4);
-    a.cylinder(this.hull, -1.05, this.elevation + 1.15, center, 0.045, 0.9, 0xe9e5d4, 0.5);
-    a.box(this.hull, -1.05, this.elevation + 1.51, center, 0.72, 0.035, 0.06, 0x607a7d, 0.5);
-    a.box(this.hull, -1.02, this.elevation + 1.29, center + 0.22, 0.025, 0.26, 0.36, 0xd16a51);
+    buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
     // Bow bollards, a brass capstan, and a recessed blue foredeck accent.
-    a.cylinder(this.hull, width + 0.65, this.elevation + 0.09, center, 0.3, 0.18, 0x9c8150, 0.55);
+    const foredeckLength = bowLength(height);
+    a.cylinder(this.hull, width + foredeckLength * 0.34, deckElevation(0) + 0.09, center, 0.3, 0.18, 0x9c8150, 0.55);
     for (const dz of [-0.5, 0.5]) {
-      a.cylinder(this.hull, width + 0.1, this.elevation + 0.1, center + dz, 0.1, 0.2, 0x334f5a, 0.4);
-      a.box(this.hull, width + 0.1, this.elevation + 0.22, center + dz, 0.21, 0.045, 0.08, 0x334f5a, 0.4);
+      a.cylinder(this.hull, width + foredeckLength * 0.17, deckElevation(0) + 0.1, center + dz, 0.1, 0.2, 0x334f5a, 0.4);
+      a.box(this.hull, width + foredeckLength * 0.17, deckElevation(0) + 0.22, center + dz, 0.21, 0.045, 0.08, 0x334f5a, 0.4);
     }
     // Hull fenders and portholes sit beneath the playable floor.
     for (let x = 0; x < width; x += 2) for (const z of [-0.79, height - 0.21]) {
@@ -250,42 +244,67 @@ export class ShipRenderer {
     this.hull.add(name);
   }
 
-  private rail(x: number, z: number, nx: number, nz: number): void {
+  private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, glassFrontX: number | null = null): void {
+    const path = shape.getPoints(32);
+    for (let i = 0; i < path.length - 1; i++) {
+      const p = path[i], q = path[i + 1];
+      if (glassFrontX !== null && Math.abs(p.x - glassFrontX) < 0.01 && Math.abs(q.x - p.x) < 0.01) continue;
+      const steps = Math.ceil(p.distanceTo(q) / 0.7);
+      for (let k = 0; k < steps; k++) {
+        const px = THREE.MathUtils.lerp(p.x, q.x, k / steps), pz = -THREE.MathUtils.lerp(p.y, q.y, k / steps);
+        const nx = THREE.MathUtils.lerp(p.x, q.x, (k + 1) / steps), nz = -THREE.MathUtils.lerp(p.y, q.y, (k + 1) / steps);
+        if (gateX !== null && pz < 0 && Math.abs((px + nx) / 2 - gateX) < 0.7) continue;
+        this.rail(px, pz, nx, nz, elevation);
+      }
+    }
+  }
+
+  private rail(x: number, z: number, nx: number, nz: number, elevation: number): void {
     const length = Math.hypot(nx - x, nz - z);
     const yaw = -Math.atan2(nz - z, nx - x);
     for (const h of [0.19, 0.38]) {
-      const rail = this.assets.box(this.hull, (x + nx) / 2, this.elevation + h, (z + nz) / 2, length + 0.025, 0.026, 0.026, h > 0.3 ? 0xd0b682 : 0xe2e4d7, 0.35);
+      const rail = this.assets.box(this.hull, (x + nx) / 2, elevation + h, (z + nz) / 2, length + 0.025, 0.026, 0.026, h > 0.3 ? 0xd0b682 : 0xe2e4d7, 0.35);
       rail.rotation.y = yaw;
     }
-    this.assets.box(this.hull, x, this.elevation + 0.19, z, 0.027, 0.38, 0.027, 0xe2e4d7, 0.35);
+    this.assets.box(this.hull, x, elevation + 0.19, z, 0.027, 0.38, 0.027, 0xe2e4d7, 0.35);
   }
 
   redrawWalls(deck: DeckManager): void {
+    this.activeGlazing = deck.getWallSegments().filter((segment) => isSlantedWall(segment.style));
     this.assets.clear(this.walls);
-    this.walls.position.y = this.elevation;
-    for (const segment of deck.getWallSegments()) this.wall(this.walls, segment, false);
-    for (const segment of deck.getDoorSegments()) this.wall(this.walls, segment, true);
-    this.assets.batch(this.walls);
+    this.walls.position.y = 0;
+    for (let z = 0; z <= deck.getActiveDeck(); z++) {
+      const level = new THREE.Group();
+      level.name = `deck-walls-${z}`;
+      level.position.y = deckElevation(z);
+      this.walls.add(level);
+      const segments = deck.getWallSegments(z);
+      this.wallRun(level, segments);
+      for (const segment of deck.getDoorSegments(z)) this.wall(level, segment, true, false, undefined, undefined, segments);
+      this.assets.batch(level);
+    }
   }
 
-  private wall(parent: THREE.Group, segment: EdgeCell, door: boolean, ghost = false, ghostColor = 0x70d5c5): void {
-    const horizontal = segment.edge === 0 || segment.edge === 2;
+  private wallRun(parent: THREE.Group, segments: EdgeCell[], door = false, ghost = false, color = 0x70d5c5): void {
+    const keys = new Set(segments.filter((s) => isSlantedWall(s.style)).map((s) => `${s.x},${s.y},${s.edge}`));
+    const glazing = ghost ? [...this.activeGlazing, ...segments] : segments;
+    for (const segment of segments) this.wall(parent, segment, door, ghost, color, slantedPanelEnds(segment, keys), glazing);
+  }
+
+  private wall(parent: THREE.Group, segment: EdgeCell, door: boolean, ghost = false, ghostColor = 0x70d5c5, ends?: PanelEnds, glazing: EdgeCell[] = []): void {
     const x = segment.x + (segment.edge === 1 ? 0.5 : segment.edge === 3 ? -0.5 : 0);
     const z = segment.y + (segment.edge === 2 ? 0.5 : segment.edge === 0 ? -0.5 : 0);
     const group = new THREE.Group();
     group.position.set(x, 0, z);
-    if (!horizontal) group.rotation.y = Math.PI / 2;
+    group.rotation.y = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][segment.edge];
     parent.add(group);
     const a = this.assets;
     if (door) {
       for (const dx of [-0.4, 0.4]) a.box(group, dx, 0.38, 0, 0.19, 0.76, 0.09, 0xe7e3cf);
       a.box(group, 0, 0.77, 0, 1.02, 0.12, 0.11, 0xd3b87b);
       a.box(group, 0, 0.02, 0, 0.58, 0.035, 0.12, 0x66a699);
-    } else {
-      a.box(group, 0, 0.34, 0, 1.025, 0.68, 0.085, 0xe7e4d7);
-      a.box(group, 0, 0.71, 0, 1.045, 0.065, 0.11, 0xd0b47c);
-      a.box(group, 0, 0.075, 0.049, 1.02, 0.1, 0.018, 0x567875);
-    }
+    } else this.panels.build(group, segment.style ?? 'solid', ends);
+    trimWallMeshes(group, slantedWallCuts(segment, glazing));
     if (ghost) group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.material = this.transparent(ghostColor, 0.52);
     });
@@ -389,8 +408,8 @@ export class ShipRenderer {
     const demolish = demolishOrPlacements === true;
     const placements = Array.isArray(demolishOrPlacements) ? demolishOrPlacements : [];
     const ghostColor = demolish ? 0xf27765 : 0x70d5c5;
-    for (const wall of walls) this.wall(this.preview, wall, door, true, ghostColor);
-    for (const segment of doors) this.wall(this.preview, segment, true, true, ghostColor);
+    this.wallRun(this.preview, walls, door, true, ghostColor);
+    for (const segment of doors) this.wall(this.preview, segment, true, true, ghostColor, undefined, this.activeGlazing);
     if (placements.length) {
       const furniture = new THREE.Group();
       for (const placement of placements) {
@@ -443,6 +462,7 @@ export class ShipRenderer {
     [this.hull, this.floors, this.rooms, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway].forEach((group) => this.assets.clear(group));
     this.root.removeFromParent();
     this.materials.dispose();
+    this.panels.dispose();
     this.floorGeometry.dispose();
     this.transparentMaterials.forEach((material) => material.dispose());
     this.ghostMaterials.forEach((material) => material.dispose());

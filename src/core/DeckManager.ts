@@ -1,11 +1,20 @@
 /**
- * Multi-deck grid store. Every deck shares one X/Y footprint —
- * resizing or adding decks never allows mismatched sizes.
+ * Multi-deck grid store. Each deck below the top gains one bow row,
+ * preserving the top deck's usable length as the ship grows upwards.
  */
 
 import { RoomType, roomFloorColor } from '@/config/rooms';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
+export type WallStyle = 'solid' | 'window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
+export function isGlassWall(style: unknown): style is Exclude<WallStyle, 'solid'> {
+  return style === 'window_wall' || style === 'glass' || style === 'slanted_glass' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
+}
+export const isSlantedWall = (style?: WallStyle): boolean => style === 'slanted_glass' || style === 'slanted_tinted_glass';
+export const isTintedWall = (style?: WallStyle): boolean => style === 'tinted_glass' || style === 'slanted_tinted_glass';
+export interface WallSegment { x: number; y: number; edge: WallEdge; style?: WallStyle; bowWindow?: boolean }
+export interface SavedWallSegment extends WallSegment { z: number }
+type WallPanel = { style: WallStyle; bowWindow?: boolean };
 
 /** Player stairs placement mode from the Stairs dock popup. */
 export type StairMode = 'column' | 'up_down' | 'up' | 'down';
@@ -51,7 +60,7 @@ export class DeckManager {
   /** Per-deck cell maps keyed `"x,y"`. */
   private decks: Map<string, DeckCell>[] = [];
   /** Per-deck solid wall segments keyed `"x,y,edge"`. Block pathfinding. */
-  private walls: Map<string, true>[] = [];
+  private walls: Map<string, WallPanel>[] = [];
   /** Per-deck cabin doors keyed like walls. Block room merge; walkable. */
   private doors: Map<string, true>[] = [];
   /** Per-deck player stairs keyed `"x,y"`. Walkable corridor seeds; block rooms. */
@@ -72,14 +81,15 @@ export class DeckManager {
       this.doors.push(new Map());
       this.stairs.push(new Map());
     }
+    for (let z = 0; z < deckCount; z++) this.addBowWindows(z);
   }
 
-  getFootprint(): DeckFootprint {
-    return { ...this.footprint };
+  getFootprint(z = this.activeDeck): DeckFootprint {
+    return { width: this.getWidth(z), height: this.footprint.height };
   }
 
-  getWidth(): number {
-    return this.footprint.width;
+  getWidth(z = this.activeDeck): number {
+    return this.footprint.width + this.decks.length - 1 - z;
   }
 
   getHeight(): number {
@@ -112,34 +122,66 @@ export class DeckManager {
   }
 
   /**
-   * Add a new top deck that clones the shared footprint.
-   * Always succeeds for size (footprint is shared by construction).
+   * Keep the new top deck at full base length and extend every lower deck's bow.
    */
   addDeck(): number {
     this.decks.push(new Map());
     this.walls.push(new Map());
     this.doors.push(new Map());
     this.stairs.push(new Map());
+    this.refreshBowWindows(true);
     return this.decks.length - 1;
   }
 
+  /** Move factory bow glazing when lower decks lengthen, without touching player panels. */
+  private refreshBowWindows(addedDeck = false): void {
+    for (let z = 0; z < this.decks.length; z++) {
+      const panels = this.getWallSegments(z).filter((s) => s.bowWindow);
+      for (const panel of panels) {
+        this.clearEdgeKeys(this.walls[z], panel.x, panel.y, panel.edge, z);
+        const x = this.getWidth(z) - 1;
+        if (panel.y < this.getHeight() && !this.hasBarrier(x, panel.y, 1, z)) {
+          this.walls[z].set(this.wallKey(x, panel.y, 1), {
+            style: addedDeck ? this.defaultBowStyle(z) : panel.style ?? this.defaultBowStyle(z), bowWindow: true,
+          });
+        }
+      }
+    }
+    if (addedDeck) for (let z = 0; z < this.decks.length; z++) this.addBowWindows(z);
+  }
+
+  private defaultBowStyle(z: number): WallStyle {
+    return z === this.decks.length - 1 ? 'tinted_glass' : 'slanted_tinted_glass';
+  }
+
+  private addBowWindows(z: number): void {
+    for (let y = 0; y < this.getHeight(); y++) {
+      const x = this.getWidth(z) - 1;
+      if (!this.hasBarrier(x, y, 1, z)) this.walls[z].set(this.wallKey(x, y, 1), { style: this.defaultBowStyle(z), bowWindow: true });
+    }
+  }
+
   /**
-   * Resize the shared X/Y footprint for ALL decks at once.
+   * Resize the base footprint, retaining each lower deck's extra bow rows.
    * Rejects non-positive sizes. Trims cells/walls that fall outside the new bounds.
    */
   resizeFootprint(width: number, height: number): void {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
       throw new Error(`Invalid footprint ${width}×${height}; must be positive integers`);
     }
-    // Shared footprint rule: one size applies to every deck.
+    const previousHeight = this.getHeight();
     this.footprint = { width, height };
+    this.refreshBowWindows();
     for (let z = 0; z < this.decks.length; z++) {
+      if (this.getWallSegments(z).some((panel) => panel.bowWindow)) {
+        for (let y = previousHeight; y < height; y++) this.addWall(this.getWidth(z) - 1, y, 1, z, this.defaultBowStyle(z), true);
+      }
       this.trimDeckToFootprint(z);
     }
   }
 
   private trimDeckToFootprint(z: number): void {
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
     const cells = this.decks[z];
     for (const key of [...cells.keys()]) {
       const [xs, ys] = key.split(',');
@@ -183,7 +225,7 @@ export class DeckManager {
   }
 
   setCell(x: number, y: number, data: DeckCell, z = this.activeDeck): void {
-    this.assertInBounds(x, y);
+    this.assertInBounds(x, y, z);
     this.decks[z].set(`${x},${y}`, data);
   }
 
@@ -192,9 +234,9 @@ export class DeckManager {
   }
 
   /** Canonical shared-edge keys (same adjacency rules as PLT GridManager). */
-  private allWallKeys(x: number, y: number, edge: WallEdge): string[] {
+  private allWallKeys(x: number, y: number, edge: WallEdge, z = this.activeDeck): string[] {
     const keys = [this.wallKey(x, y, edge)];
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
     if (edge === 0 && y - 1 >= 0) keys.push(this.wallKey(x, y - 1, 2));
     if (edge === 1 && x + 1 < width) keys.push(this.wallKey(x + 1, y, 3));
     if (edge === 2 && y + 1 < height) keys.push(this.wallKey(x, y + 1, 0));
@@ -205,13 +247,13 @@ export class DeckManager {
   /** Solid bulkhead — blocks pathfinding and room merge. */
   hasWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     const map = this.walls[z];
-    return this.allWallKeys(x, y, edge).some((k) => map.has(k));
+    return this.allWallKeys(x, y, edge, z).some((k) => map.has(k));
   }
 
   /** Cabin door — blocks room merge/overlap; walkable for passengers & staff. */
   hasDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     const map = this.doors[z];
-    return this.allWallKeys(x, y, edge).some((k) => map.has(k));
+    return this.allWallKeys(x, y, edge, z).some((k) => map.has(k));
   }
 
   /** Wall or door — room boundary / zone bleed / adjacency merge. */
@@ -233,30 +275,41 @@ export class DeckManager {
     return false;
   }
 
-  private clearEdgeKeys(map: Map<string, true>, x: number, y: number, edge: WallEdge): void {
-    for (const k of this.allWallKeys(x, y, edge)) map.delete(k);
+  private clearEdgeKeys<T>(map: Map<string, T>, x: number, y: number, edge: WallEdge, z = this.activeDeck): void {
+    for (const k of this.allWallKeys(x, y, edge, z)) map.delete(k);
+  }
+
+  getWallStyle(x: number, y: number, edge: WallEdge, z = this.activeDeck): WallStyle | null {
+    for (const key of this.allWallKeys(x, y, edge, z)) {
+      const panel = this.walls[z].get(key);
+      if (panel) return panel.style;
+    }
+    return null;
   }
 
   toggleWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
-    this.assertInBounds(x, y);
+    this.assertInBounds(x, y, z);
     const map = this.walls[z];
-    const existing = this.allWallKeys(x, y, edge).find((k) => map.has(k));
+    const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
     if (existing) {
       map.delete(existing);
       return false;
     }
     // Solid wall replaces a door on the same edge.
-    this.clearEdgeKeys(this.doors[z], x, y, edge);
-    map.set(this.wallKey(x, y, edge), true);
+    this.clearEdgeKeys(this.doors[z], x, y, edge, z);
+    map.set(this.wallKey(x, y, edge), { style: 'solid' });
     return true;
   }
 
-  /** Add a wall segment if missing. Returns true when newly added. */
-  addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
-    this.assertInBounds(x, y);
-    if (this.hasWall(x, y, edge, z)) return false;
-    this.clearEdgeKeys(this.doors[z], x, y, edge);
-    this.walls[z].set(this.wallKey(x, y, edge), true);
+  /** Add a panel, or replace an existing wall with the chosen style. */
+  addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck, style: WallStyle = 'solid', bowWindow?: boolean): boolean {
+    this.assertInBounds(x, y, z);
+    if (this.getWallStyle(x, y, edge, z) === style) return false;
+    const previous = this.allWallKeys(x, y, edge, z).map((key) => this.walls[z].get(key)).find((panel) => panel !== undefined);
+    const followsBow = bowWindow ?? (Boolean(previous?.bowWindow) && isGlassWall(style));
+    this.clearEdgeKeys(this.doors[z], x, y, edge, z);
+    this.clearEdgeKeys(this.walls[z], x, y, edge, z);
+    this.walls[z].set(this.wallKey(x, y, edge), { style, ...(followsBow ? { bowWindow: true } : {}) });
     return true;
   }
 
@@ -265,23 +318,23 @@ export class DeckManager {
    * Returns true when a door now exists on the edge.
    */
   toggleDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
-    this.assertInBounds(x, y);
+    this.assertInBounds(x, y, z);
     const map = this.doors[z];
-    const existing = this.allWallKeys(x, y, edge).find((k) => map.has(k));
+    const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
     if (existing) {
       map.delete(existing);
       return false;
     }
-    this.clearEdgeKeys(this.walls[z], x, y, edge);
+    this.clearEdgeKeys(this.walls[z], x, y, edge, z);
     map.set(this.wallKey(x, y, edge), true);
     return true;
   }
 
   /** Remove door if present. Returns true when something was removed. */
   removeDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
-    this.assertInBounds(x, y);
+    this.assertInBounds(x, y, z);
     const map = this.doors[z];
-    const existing = this.allWallKeys(x, y, edge).find((k) => map.has(k));
+    const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
     if (!existing) return false;
     map.delete(existing);
     return true;
@@ -321,17 +374,21 @@ export class DeckManager {
   }
 
   /** Unique wall segments for the active (or given) deck, deduped by shared edges. */
-  getWallSegments(z = this.activeDeck): { x: number; y: number; edge: WallEdge }[] {
-    return this.collectEdgeSegments(this.walls[z]);
+  getWallSegments(z = this.activeDeck): WallSegment[] {
+    return this.collectEdgeSegments(this.walls[z], z).map((segment) => {
+      const panel = this.walls[z].get(this.wallKey(segment.x, segment.y, segment.edge))!;
+      return { ...segment, ...(panel.style === 'solid' ? {} : { style: panel.style }),
+        ...(panel.bowWindow ? { bowWindow: true } : {}) };
+    });
   }
 
   /** Unique door segments for the active (or given) deck, deduped by shared edges. */
   getDoorSegments(z = this.activeDeck): { x: number; y: number; edge: WallEdge }[] {
-    return this.collectEdgeSegments(this.doors[z]);
+    return this.collectEdgeSegments(this.doors[z], z);
   }
 
-  private collectEdgeSegments(
-    map: Map<string, true>
+  private collectEdgeSegments<T>(
+    map: Map<string, T>, z: number
   ): { x: number; y: number; edge: WallEdge }[] {
     const seen = new Set<string>();
     const result: { x: number; y: number; edge: WallEdge }[] = [];
@@ -340,7 +397,7 @@ export class DeckManager {
       const x = Number(xs);
       const y = Number(ys);
       const edge = Number(es) as WallEdge;
-      const canonical = this.allWallKeys(x, y, edge).sort()[0];
+      const canonical = this.allWallKeys(x, y, edge, z).sort()[0];
       if (seen.has(canonical)) continue;
       seen.add(canonical);
       result.push({ x, y, edge });
@@ -403,8 +460,8 @@ export class DeckManager {
    */
   designateRoom(rect: GridRect, type: RoomType, z = this.activeDeck): boolean {
     const { x0, y0, x1, y1 } = rect;
-    this.assertInBounds(x0, y0);
-    this.assertInBounds(x1, y1);
+    this.assertInBounds(x0, y0, z);
+    this.assertInBounds(x1, y1, z);
     if (!this.validateRoomRect(rect, z).ok) return false;
 
     for (let x = x0; x <= x1; x++) {
@@ -462,7 +519,7 @@ export class DeckManager {
   }
 
   setStair(x: number, y: number, graphic: StairGraphic, z = this.activeDeck): void {
-    this.assertInBounds(x, y);
+    this.assertInBounds(x, y, z);
     this.stairs[z].set(`${x},${y}`, graphic);
   }
 
@@ -481,11 +538,12 @@ export class DeckManager {
     y: number,
     z = this.activeDeck
   ): { x: number; y: number; z: number; graphic: StairGraphic }[] | null {
-    this.assertInBounds(x, y);
+    this.assertInBounds(x, y, z);
     const deckCount = this.decks.length;
     if (mode === 'column') {
       const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [];
       for (let dz = 0; dz < deckCount; dz++) {
+        if (x >= this.getWidth(dz)) return null;
         cells.push({ x, y, z: dz, graphic: 'column' });
       }
       return cells;
@@ -494,14 +552,17 @@ export class DeckManager {
       const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [
         { x, y, z, graphic: 'up_down' },
       ];
-      if (z + 1 < deckCount) cells.push({ x, y, z: z + 1, graphic: 'down' });
+      if (z + 1 < deckCount) {
+        if (x >= this.getWidth(z + 1)) return null;
+        cells.push({ x, y, z: z + 1, graphic: 'down' });
+      }
       if (z - 1 >= 0) cells.push({ x, y, z: z - 1, graphic: 'up' });
       // Need at least one vertical neighbor — single-deck ships use Stair Column instead.
       if (cells.length < 2) return null;
       return cells;
     }
     if (mode === 'up') {
-      if (z + 1 >= deckCount) return null;
+      if (z + 1 >= deckCount || x >= this.getWidth(z + 1)) return null;
       return [
         { x, y, z, graphic: 'up' },
         { x, y, z: z + 1, graphic: 'down' },
@@ -529,7 +590,7 @@ export class DeckManager {
     connectedRoomIds: string[];
     disconnectedRoomIds: string[];
   } {
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
     const gangway = this.getGangwayCell();
     const occupied = new Set<string>();
     const hallwayCells = new Set<string>();
@@ -619,7 +680,7 @@ export class DeckManager {
     ty: number,
     z = this.activeDeck
   ): { x: number; y: number }[] {
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
     const startX = clamp(Math.round(sx), 0, width - 1);
     const startY = clamp(Math.round(sy), 0, height - 1);
     const goalX = clamp(Math.round(tx), 0, width - 1);
@@ -676,8 +737,8 @@ export class DeckManager {
     return path;
   }
 
-  exportAllWalls(): { x: number; y: number; edge: WallEdge; z: number }[] {
-    const out: { x: number; y: number; edge: WallEdge; z: number }[] = [];
+  exportAllWalls(): SavedWallSegment[] {
+    const out: SavedWallSegment[] = [];
     for (let z = 0; z < this.decks.length; z++) {
       for (const seg of this.getWallSegments(z)) {
         out.push({ ...seg, z });
@@ -707,11 +768,12 @@ export class DeckManager {
   }
 
   /** Wipe every wall, door, and stair on every deck (fresh redesign after buying a new vessel). */
-  clearAllWallsAndDoors(): void {
+  clearAllWallsAndDoors(withBowWindows = false): void {
     for (let z = 0; z < this.walls.length; z++) {
       this.walls[z].clear();
       this.doors[z].clear();
       this.stairs[z].clear();
+      if (withBowWindows) this.addBowWindows(z);
     }
   }
 
@@ -732,9 +794,10 @@ export class DeckManager {
     width: number,
     height: number,
     deckCount: number,
-    walls: { x: number; y: number; edge: WallEdge; z: number }[],
+    walls: SavedWallSegment[],
     doors: { x: number; y: number; edge: WallEdge; z: number }[] = [],
-    stairs: StairCell[] = []
+    stairs: StairCell[] = [],
+    initializeBowGlazing = false
   ): void {
     this.footprint = { width, height };
     this.decks = [];
@@ -749,12 +812,13 @@ export class DeckManager {
     }
     this.activeDeck = 0;
     for (const w of walls) {
-      if (w.z >= 0 && w.z < deckCount && w.x >= 0 && w.x < width && w.y >= 0 && w.y < height) {
-        this.addWall(w.x, w.y, w.edge, w.z);
+      if (w.z >= 0 && w.z < deckCount && w.x >= 0 && w.x < this.getWidth(w.z) && w.y >= 0 && w.y < height) {
+        const style = isGlassWall(w.style) ? w.style : 'solid';
+        this.addWall(w.x, w.y, w.edge, w.z, style, w.bowWindow);
       }
     }
     for (const d of doors) {
-      if (d.z >= 0 && d.z < deckCount && d.x >= 0 && d.x < width && d.y >= 0 && d.y < height) {
+      if (d.z >= 0 && d.z < deckCount && d.x >= 0 && d.x < this.getWidth(d.z) && d.y >= 0 && d.y < height) {
         this.toggleDoor(d.x, d.y, d.edge, d.z);
       }
     }
@@ -763,7 +827,7 @@ export class DeckManager {
         s.z >= 0 &&
         s.z < deckCount &&
         s.x >= 0 &&
-        s.x < width &&
+        s.x < this.getWidth(s.z) &&
         s.y >= 0 &&
         s.y < height &&
         (s.graphic === 'column' || s.graphic === 'up_down' || s.graphic === 'up' || s.graphic === 'down')
@@ -771,12 +835,18 @@ export class DeckManager {
         this.setStair(s.x, s.y, s.graphic, s.z);
       }
     }
+    if (initializeBowGlazing) {
+      for (let z = 0; z < deckCount; z++) {
+        for (const panel of this.walls[z].values()) if (panel.bowWindow) panel.style = this.defaultBowStyle(z);
+        this.addBowWindows(z);
+      }
+    }
   }
 
-  private assertInBounds(x: number, y: number): void {
-    if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height) {
+  private assertInBounds(x: number, y: number, z = this.activeDeck): void {
+    if (x < 0 || y < 0 || x >= this.getWidth(z) || y >= this.footprint.height) {
       throw new Error(
-        `Cell (${x},${y}) outside shared footprint ${this.footprint.width}×${this.footprint.height}`
+        `Cell (${x},${y}) outside deck ${z + 1} footprint ${this.getWidth(z)}×${this.footprint.height}`
       );
     }
   }

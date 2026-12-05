@@ -269,7 +269,7 @@ export function MegaCruiseApp() {
             <HudIcon name="select" />
             <span className="dock-lbl">Select</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-wall" title="Two-Click Orthogonal Walls (Shift+Click to delete)">
+          <button type="button" className="dock-btn" id="dock-tool-wall" data-bottom-menu="walls" title="Walls — solid, glass, and slanted glass panels">
             <HudIcon name="wall" />
             <span className="dock-lbl">Wall</span>
           </button>
