@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
+import { deckWidth } from '@/sim/ShipFootprint';
 import {
   filterPassengerAccessibleRooms,
   getAssignedRoomIds,
@@ -307,7 +308,7 @@ export class ShipAgents {
           p.gy = startCell.y + 0.5;
           p.targetRoomId = startRoom.id;
         }
-        this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth, height, findPath, true);
+        this.assignNextPassengerTarget(p, accessibleFor(p.z), deckWidth(snap.hullWidth, snap.deckCount, p.z), height, findPath, true);
       }
 
       if (p.waitSec > 0) {
@@ -331,7 +332,7 @@ export class ShipAgents {
               this.popCooldown = 1.1;
             }
           }
-          this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth, height, findPath, false);
+          this.assignNextPassengerTarget(p, accessibleFor(p.z), deckWidth(snap.hullWidth, snap.deckCount, p.z), height, findPath, false);
         }
         continue;
       }
@@ -396,7 +397,7 @@ export class ShipAgents {
     for (const member of snap.staff) {
       const targetRoom = this.resolveCrewStation(member, snap);
       if (!targetRoom || targetRoom.cells.length === 0) continue;
-      const width = snap.hullWidth;
+      const width = deckWidth(snap.hullWidth, snap.deckCount, targetRoom.z);
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);

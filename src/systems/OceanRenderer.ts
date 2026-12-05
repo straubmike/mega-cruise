@@ -4,74 +4,25 @@ import { ThreeAssets } from '@/systems/ThreeAssets';
 import { DrydockRenderer } from '@/systems/DrydockRenderer';
 import { bowLength, HULL_WATERLINE_Y } from '@/systems/ShipHull';
 import { buildBoardingRamp } from '@/systems/BoardingRamp';
-
-const vertexShader = `
-  varying vec3 vWorld;
-  void main() {
-    vec4 world = modelMatrix * vec4(position, 1.0);
-    vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
-  }
-`;
-const fragmentShader = `
-  precision highp float;
-  varying vec3 vWorld;
-  uniform float uTime;
-  uniform float uTravel;
-  uniform float uSailing;
-  uniform float uIntl;
-  uniform float uDrydock;
-  uniform vec4 uBasinBounds;
-  uniform vec4 uSecondBasinBounds;
-  uniform vec2 uSize;
-  uniform float uBowLength;
-  float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-  float noise(vec2 p) {
-    vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
-  }
-  void main() {
-    vec2 p=vWorld.xz;
-    // The repair basin is drained below sea level; retain the harbor outside it.
-    if(uDrydock>0.5 && p.x>uBasinBounds.x && p.x<uBasinBounds.z && p.y>uBasinBounds.y && p.y<uBasinBounds.w) discard;
-    if(uDrydock>0.5 && p.x>uSecondBasinBounds.x && p.x<uSecondBasinBounds.z && p.y>uSecondBasinBounds.y && p.y<uSecondBasinBounds.w) discard;
-    vec2 q=p+vec2(uTravel,0.0);
-    float swell=sin(q.x*0.72+q.y*0.43+uTime*0.32)*0.5;
-    swell+=sin(q.x*1.24-q.y*0.93-uTime*0.43)*0.25;
-    float n=noise(q*2.0+vec2(uTime*0.08,0.0));
-    vec3 deep=mix(vec3(0.006,0.045,0.08),vec3(0.005,0.025,0.065),uIntl);
-    vec3 light=mix(vec3(0.018,0.14,0.19),vec3(0.015,0.085,0.16),uIntl);
-    vec3 color=mix(deep,light,clamp(0.5+swell*0.38+n*0.17,0.0,1.0));
-    float ridge=abs(sin(q.x*3.4+sin(q.y*1.7+uTime*0.25)*1.9-uTime*0.6));
-    float sparkle=pow(max(0.0,1.0-ridge),25.0)*noise(q*4.2)*0.08;
-    color+=vec3(0.18,0.36,0.4)*sparkle;
-    vec2 center=vec2((uSize.x-1.0)*0.5,(uSize.y-1.0)*0.5);
-    float bowT=clamp((p.x-(uSize.x-0.4))/(uBowLength+0.4),0.0,1.0);
-    float halfBeam=(uSize.y*0.5+0.22)*(1.0-bowT*bowT);
-    float ends=max(-1.85-p.x,p.x-(uSize.x+uBowLength));
-    vec2 d=vec2(ends,abs(p.y-center.y)-halfBeam);
-    float hullDistance=length(max(d,0.0))+min(max(d.x,d.y),0.0);
-    float caustic=sin(p.x*9.0+uTime*1.6)*sin(p.y*7.0-uTime*1.1)*0.5+0.5;
-    float foam=exp(-abs(hullDistance)*9.0)*(0.15+caustic*0.17);
-    // Two divergent wakes and a broken propeller trail, attached to the stern.
-    float behind=max(0.0,-p.x-1.25);
-    float lane=abs(p.y-center.y);
-    float spread=uSize.y*0.43+behind*0.25;
-    float wake=exp(-pow((lane-spread)/(0.12+behind*0.025),2.0));
-    float churn=exp(-lane*lane/max(0.2,behind*0.22))*(0.35+0.65*noise(q*7.0));
-    float fade=smoothstep(0.0,0.8,behind)*exp(-behind*0.1)*uSailing;
-    foam+=(wake*0.48+churn*0.28)*fade;
-    color=mix(color,vec3(0.72,0.89,0.87),clamp(foam,0.0,0.7));
-    // Broad variation prevents the ocean from reading as a flat background.
-    color*=0.94+0.06*noise(p*0.065);
-    gl_FragColor=vec4(color,1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
+import { createOceanGeometry, oceanFragmentShader, oceanVertexShader } from '@/systems/OceanSurface';
+import { OceanSimulation } from '@/systems/OceanSimulation';
+import { OceanWake } from '@/systems/OceanWake';
+import { OceanOptics } from '@/systems/OceanOptics';
+import { OceanSpray } from '@/systems/OceanSpray';
+import { OceanGpuTimer } from '@/systems/OceanGpuTimer';
 
 export class OceanRenderer {
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  private readonly foamDetail = new THREE.TextureLoader().load('/water/foam-detail-v1.png');
+  private simulation: OceanSimulation | null = null;
+  private readonly wake = new OceanWake();
+  private readonly optics = new OceanOptics();
+  private readonly spray = new OceanSpray();
+  private timer: OceanGpuTimer | null = null;
+  private pendingDt = 0;
+  private speed = 0;
+  private emission = 0;
+  private shipId = '';
   readonly pier = new THREE.Group();
   private readonly drydock: DrydockRenderer;
   private time = 0;
@@ -79,11 +30,21 @@ export class OceanRenderer {
   private sailing = 0;
   private signature = '';
 
-  constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
+  constructor(private readonly scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.drydock = new DrydockRenderer(scene, assets);
+    this.foamDetail.wrapS = this.foamDetail.wrapT = THREE.RepeatWrapping;
+    this.foamDetail.anisotropy = 4;
     const material = new THREE.ShaderMaterial({
-      vertexShader, fragmentShader,
+      vertexShader: oceanVertexShader, fragmentShader: oceanFragmentShader,
       uniforms: {
+        uFoamDetail: { value: this.foamDetail },
+        uDisplacement0:{value:null}, uDisplacement1:{value:null}, uDisplacement2:{value:null},
+        uSlope0:{value:null}, uSlope1:{value:null}, uSlope2:{value:null},
+        uWakeWater:{value:this.wake.water}, uWakeFoam:{value:this.wake.foam}, uWakeBounds:{value:this.wake.bounds},
+        uReflection:{value:this.optics.reflection.texture}, uReflectionMatrix:{value:this.optics.reflectionMatrix},
+        uSceneColor:{value:this.optics.refraction.texture}, uSceneDepth:{value:this.optics.refraction.depthTexture},
+        uInverseProjection:{value:this.optics.inverseProjection}, uResolution:{value:this.optics.resolution},
+        uSky:{value:this.optics.sky.texture}, uSunDirection:{value:this.optics.sunDirection},
         uTime: { value: 0 }, uTravel: { value: 0 }, uSailing: { value: 0 }, uIntl: { value: 0 }, uDrydock: { value: 0 },
         uSize: { value: new THREE.Vector2(10, 6) },
         uBowLength: { value: bowLength(6) },
@@ -91,19 +52,27 @@ export class OceanRenderer {
         uSecondBasinBounds: { value: this.drydock.secondaryWaterCutout },
       },
     });
-    this.water = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), material);
+    this.water = new THREE.Mesh(createOceanGeometry(), material);
+    this.water.name = 'ocean-surface';
     this.water.rotation.x = -Math.PI / 2;
     this.water.position.y = HULL_WATERLINE_Y;
     this.water.frustumCulled = false;
-    scene.add(this.water, this.pier);
+    this.water.onBeforeRender = () => this.timer?.begin('surface');
+    this.water.onAfterRender = () => this.timer?.end();
+    scene.add(this.water, this.pier, this.spray.root);
   }
 
   update(dt: number, snap: SimSnapshot, width: number, height: number): void {
     this.time += dt;
+    this.pendingDt += dt;
     const sailing = snap.phase === 'sailing';
     const speed = sailing ? snap.speed : 0;
-    this.travel += dt * speed * 0.8;
-    this.sailing += ((sailing ? 1 : 0) - this.sailing) * Math.min(1, dt * 2);
+    this.speed = speed * 2.4;
+    this.emission = sailing && speed > 0 ? 1 : 0;
+    this.shipId = snap.activeShipId;
+    this.travel += dt * this.speed;
+    const wakeStrength = sailing ? Math.min(1.2, speed) : 0;
+    this.sailing += (wakeStrength - this.sailing) * (1 - Math.exp(-dt * 1.8));
     const uniforms = this.water.material.uniforms;
     uniforms.uTime.value = this.time;
     uniforms.uTravel.value = this.travel;
@@ -119,6 +88,54 @@ export class OceanRenderer {
       this.signature = signature;
       this.buildPier(snap.hullWidth);
     }
+  }
+
+  /** Run GPU simulations and scene captures once before the main viewport render. */
+  render(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    this.timer ??= new OceanGpuTimer(renderer.getContext() as WebGL2RenderingContext);
+    this.timer.poll();
+    const target = renderer.getRenderTarget();
+    const viewport = renderer.getViewport(new THREE.Vector4());
+    const scissor = renderer.getScissor(new THREE.Vector4());
+    const scissorTest = renderer.getScissorTest();
+    const dt = Math.min(this.pendingDt,0.1);
+    this.pendingDt = 0;
+    renderer.setScissorTest(false);
+    try {
+      this.simulation ??= new OceanSimulation(renderer);
+      this.timer.begin('spectrum');
+      this.simulation.update(renderer,this.time,dt);
+      this.timer.end();
+      const uniforms = this.water.material.uniforms;
+      this.timer.begin('wake');
+      this.wake.update(renderer,dt,this.time,this.speed,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.shipId);
+      this.timer.end();
+      for (let band=0; band<3; band++) {
+        uniforms[`uDisplacement${band}`].value=this.simulation.displacement[band];
+        uniforms[`uSlope${band}`].value=this.simulation.slope[band];
+      }
+      uniforms.uWakeWater.value=this.wake.water; uniforms.uWakeFoam.value=this.wake.foam;
+      this.optics.updateSky(renderer,this.scene,uniforms.uDrydock.value>0.5);
+      this.timer.begin('captures');
+      this.optics.capture(renderer,this.scene,camera,this.water,this.spray.root);
+      this.timer.end();
+      this.spray.update(this.time,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.optics.resolution.y);
+      this.water.userData.ocean = {
+        bands:3, resolution:256, persistentWake:true, gpuTimerSupported:this.timer.supported,
+        gpuMilliseconds:this.timer.milliseconds, gpuSamples:this.timer.samples,
+        reflectionSize:[this.optics.reflection.width,this.optics.reflection.height],
+      };
+    } finally {
+      this.timer.end();
+      renderer.setRenderTarget(target); renderer.setViewport(viewport);
+      renderer.setScissor(scissor); renderer.setScissorTest(scissorTest);
+    }
+  }
+
+  reset(): void {
+    this.simulation?.reset(); this.wake.reset(); this.optics.reset();
+    // Timer queries belonged to the lost context and cannot be reused.
+    this.timer = null;
   }
 
   private buildPier(width: number): void {
@@ -152,5 +169,7 @@ export class OceanRenderer {
     this.water.removeFromParent();
     this.water.geometry.dispose();
     this.water.material.dispose();
+    this.foamDetail.dispose();
+    this.simulation?.dispose(); this.wake.dispose(); this.optics.dispose(); this.spray.dispose(); this.timer?.dispose();
   }
 }

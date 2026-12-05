@@ -1,9 +1,10 @@
 /**
- * Multi-deck grid store. Every deck shares one X/Y footprint —
- * resizing or adding decks never allows mismatched sizes.
+ * Multi-deck grid store. Each lower deck gains a usable bow row per added level,
+ * while the top deck retains the base footprint and every cell keeps its scale.
  */
 
 import { RoomType, roomFloorColor } from '@/config/rooms';
+import { deckWidth } from '@/sim/ShipFootprint';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
 export type WallStyle = 'solid' | 'window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
@@ -84,15 +85,12 @@ export class DeckManager {
     for (let z = 0; z < deckCount; z++) this.addBowWindows(z);
   }
 
-  getFootprint(_z = this.activeDeck): DeckFootprint {
-    // Shared footprint: optional z kept for call-site compat; ignored by design.
-    void _z;
-    return { ...this.footprint };
+  getFootprint(z = this.activeDeck): DeckFootprint {
+    return { width: this.getWidth(z), height: this.footprint.height };
   }
 
-  getWidth(_z = this.activeDeck): number {
-    void _z;
-    return this.footprint.width;
+  getWidth(z = this.activeDeck): number {
+    return deckWidth(this.footprint.width, this.decks.length, z);
   }
 
   getHeight(): number {
@@ -125,8 +123,7 @@ export class DeckManager {
   }
 
   /**
-   * Add a new top deck that clones the shared footprint.
-   * Always succeeds for size (footprint is shared by construction).
+   * Add a top deck at the base size and extend every existing deck's bow by one row.
    * New decks start empty (no factory bow glazing); lower decks keep their panels.
    */
   addDeck(): number {
@@ -134,13 +131,14 @@ export class DeckManager {
     this.walls.push(new Map());
     this.doors.push(new Map());
     this.stairs.push(new Map());
+    this.refreshBowWindows();
     return this.decks.length - 1;
   }
 
-  /** Move factory bow glazing to the shared bow edge after a footprint resize. */
+  /** Existing factory glazing follows each deck's growing bow; authored panels stay in place. */
   private refreshBowWindows(): void {
-    const x = this.footprint.width - 1;
     for (let z = 0; z < this.decks.length; z++) {
+      const x = this.getWidth(z) - 1;
       const panels = this.getWallSegments(z).filter((s) => s.bowWindow);
       for (const panel of panels) {
         this.clearEdgeKeys(this.walls[z], panel.x, panel.y, panel.edge, z);
@@ -165,29 +163,33 @@ export class DeckManager {
     }
   }
 
+  /** Repair the bottom bow glazing once for a save affected by the shared-footprint regression. */
+  restoreBottomBowGlazing(): void {
+    this.addBowWindows(0);
+  }
+
   /**
-   * Resize the shared X/Y footprint for ALL decks at once.
+   * Resize the base footprint while retaining each lower deck's extra bow rows.
    * Rejects non-positive sizes. Trims cells/walls that fall outside the new bounds.
    */
   resizeFootprint(width: number, height: number): void {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
       throw new Error(`Invalid footprint ${width}×${height}; must be positive integers`);
     }
-    // Shared footprint rule: one size applies to every deck.
     const previousHeight = this.getHeight();
     this.footprint = { width, height };
     this.refreshBowWindows();
     for (let z = 0; z < this.decks.length; z++) {
       if (!(this.decks.length > 1 && z === this.decks.length - 1) &&
         this.getWallSegments(z).some((panel) => panel.bowWindow)) {
-        for (let y = previousHeight; y < height; y++) this.addWall(width - 1, y, 1, z, this.defaultBowStyle(z), true);
+        for (let y = previousHeight; y < height; y++) this.addWall(this.getWidth(z) - 1, y, 1, z, this.defaultBowStyle(z), true);
       }
       this.trimDeckToFootprint(z);
     }
   }
 
   private trimDeckToFootprint(z: number): void {
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
     const cells = this.decks[z];
     for (const key of [...cells.keys()]) {
       const [xs, ys] = key.split(',');
@@ -240,10 +242,9 @@ export class DeckManager {
   }
 
   /** Canonical shared-edge keys (same adjacency rules as PLT GridManager). */
-  private allWallKeys(x: number, y: number, edge: WallEdge, _z = this.activeDeck): string[] {
-    void _z;
+  private allWallKeys(x: number, y: number, edge: WallEdge, z = this.activeDeck): string[] {
     const keys = [this.wallKey(x, y, edge)];
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
     if (edge === 0 && y - 1 >= 0) keys.push(this.wallKey(x, y - 1, 2));
     if (edge === 1 && x + 1 < width) keys.push(this.wallKey(x + 1, y, 3));
     if (edge === 2 && y + 1 < height) keys.push(this.wallKey(x, y + 1, 0));
@@ -550,6 +551,7 @@ export class DeckManager {
     if (mode === 'column') {
       const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [];
       for (let dz = 0; dz < deckCount; dz++) {
+        if (x >= this.getWidth(dz)) return null;
         cells.push({ x, y, z: dz, graphic: 'column' });
       }
       return cells;
@@ -558,14 +560,17 @@ export class DeckManager {
       const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [
         { x, y, z, graphic: 'up_down' },
       ];
-      if (z + 1 < deckCount) cells.push({ x, y, z: z + 1, graphic: 'down' });
+      if (z + 1 < deckCount) {
+        if (x >= this.getWidth(z + 1)) return null;
+        cells.push({ x, y, z: z + 1, graphic: 'down' });
+      }
       if (z - 1 >= 0) cells.push({ x, y, z: z - 1, graphic: 'up' });
       // Need at least one vertical neighbor — single-deck ships use Stair Column instead.
       if (cells.length < 2) return null;
       return cells;
     }
     if (mode === 'up') {
-      if (z + 1 >= deckCount) return null;
+      if (z + 1 >= deckCount || x >= this.getWidth(z + 1)) return null;
       return [
         { x, y, z, graphic: 'up' },
         { x, y, z: z + 1, graphic: 'down' },
@@ -815,12 +820,12 @@ export class DeckManager {
     }
     this.activeDeck = 0;
     for (const w of walls) {
-      // Tagged factory panes follow the shared bow, including saves with older extended lower decks.
-      const x = w.bowWindow && w.edge === 1 ? width - 1 : w.x;
+      // Tagged factory panes follow the actual bow of their own deck.
+      const x = w.bowWindow && w.edge === 1 ? this.getWidth(w.z) - 1 : w.x;
       // Remove the old factory front from uppermost decks, preserving authored panels and lower glazing.
       if (deckCount > 1 && w.z === deckCount - 1 && w.bowWindow && w.style === 'tinted_glass' &&
-        w.edge === 1 && x === width - 1) continue;
-      if (w.z >= 0 && w.z < deckCount && x >= 0 && x < width && w.y >= 0 && w.y < height) {
+        w.edge === 1 && x === this.getWidth(w.z) - 1) continue;
+      if (w.z >= 0 && w.z < deckCount && x >= 0 && x < this.getWidth(w.z) && w.y >= 0 && w.y < height) {
         const style = isGlassWall(w.style) ? w.style : 'solid';
         this.addWall(x, w.y, w.edge, w.z, style, w.bowWindow);
       }
@@ -851,11 +856,10 @@ export class DeckManager {
     }
   }
 
-  private assertInBounds(x: number, y: number, _z = this.activeDeck): void {
-    void _z;
-    if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height) {
+  private assertInBounds(x: number, y: number, z = this.activeDeck): void {
+    if (x < 0 || y < 0 || x >= this.getWidth(z) || y >= this.footprint.height) {
       throw new Error(
-        `Cell (${x},${y}) outside shared footprint ${this.footprint.width}×${this.footprint.height}`
+        `Cell (${x},${y}) outside deck ${z + 1} footprint ${this.getWidth(z)}×${this.footprint.height}`
       );
     }
   }
