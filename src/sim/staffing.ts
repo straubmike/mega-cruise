@@ -347,9 +347,16 @@ export function normalizeStaffMember(
   const assignedRoomId = multiCover
     ? ids[0] ?? null
     : raw.assignedRoomId ?? ids[0] ?? null;
+  const wagePerDay =
+    typeof raw.wagePerDay === 'number' && Number.isFinite(raw.wagePerDay)
+      ? raw.wagePerDay
+      : typeof raw.wagePerLeg === 'number'
+        ? raw.wagePerLeg
+        : STAFF_ROLE_INFO[role].wagePerDay;
   return {
     ...raw,
     role,
+    wagePerDay,
     assignedRoomId,
     assignedRoomIds: multiCover ? ids : assignedRoomId ? [assignedRoomId] : [],
   };

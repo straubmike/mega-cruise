@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomType } from '@/config/rooms';
 import { DeckManager, GridRect, StairMode, WallEdge } from '@/core/DeckManager';
-import { isCrewCabinTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
+import { isRoomTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import { OverlayMode, PlacementRotation, RoomTypeId } from '@/sim/types';
@@ -575,7 +575,7 @@ export class ShipDeckScene {
       let invalid = rect.x1 >= this.deckManager.getWidth() || rect.y1 >= this.deckManager.getHeight()
         || this.deckManager.hasInteriorWallInRect(rect, z);
       const count = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
-      invalid ||= isCrewCabinTooSmall(this.buildRoomType, count);
+      invalid ||= isRoomTooSmall(this.buildRoomType, count);
       const isHallway = this.buildRoomType === 'hallway';
       let placeableCount = 0;
       for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
@@ -755,10 +755,10 @@ export class ShipDeckScene {
         return;
       }
       const cellCount = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
-      if (isCrewCabinTooSmall(this.buildRoomType, cellCount)) {
+      if (isRoomTooSmall(this.buildRoomType, cellCount)) {
         const min = ROOM_CATALOG[this.buildRoomType].minCells;
         this.hud.showToast(
-          `Crew Cabin needs at least ${min} cells — drag a larger zone (1×1 blocked).`,
+          `${ROOM_CATALOG[this.buildRoomType].name} requires at least ${min} cells.`,
           'err'
         );
         this.zoneDragStart = null;

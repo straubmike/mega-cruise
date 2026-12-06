@@ -9,6 +9,7 @@ import {
   ROOM_CATALOG,
   STAFF_BUNK_RULE_LABEL,
   STAFF_ROLE_INFO,
+  TECH_CATALOG,
   staffBunksForRoom,
 } from '@/sim/data/catalog';
 import {
@@ -1179,7 +1180,7 @@ export class SimHud {
           : showEntry
             ? 'Blueprint · Orange = Gangway (not buildable) · Blue = Stairs'
             : 'Blueprint · Blue = Stairs',
-      view: '🌊 Ocean View: Cyan hull edges = +25% Cabin Fare!',
+      view: '🌊 Ocean View: Cyan hull edges = +15%..+35% Cabin Fare!',
       noise: '🔊 Noise (dB): Red = Loud · Walls cut -42 dB!',
       hygiene: '🦠 Hygiene: Green = Smell/Clogs · Walls block odor!',
       flow: '🚶 Flow: Cyan = Hallway · Green = OK · Red = Blocked/Closed',
@@ -1271,14 +1272,21 @@ export class SimHud {
         const nextDef = ROOM_CATALOG[targetId];
         const reqTier = nextDef.requiredTier ?? 1;
         const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
-        const unlocked = snap.progressionTier >= reqTier;
+        const tierOk = snap.progressionTier >= reqTier;
+        const techDef = nextDef.requiredTech
+          ? TECH_CATALOG.find((t) => t.id === nextDef.requiredTech)
+          : undefined;
+        const techOk = !nextDef.requiredTech || snap.unlockedTech.includes(nextDef.requiredTech);
+        const unlocked = tierOk && techOk;
         const cost = this.sim.getDrydockCost(def.upgradeCosts?.[targetId] ?? def.upgradeCost ?? 0);
         const canUpgrade = inDrydock && unlocked && snap.funds >= cost;
-        const label = !unlocked
+        const label = !tierOk
           ? `${nextDef.shortLabel} · ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}`
-          : !inDrydock
-            ? `${nextDef.shortLabel} · upgrade in Drydock`
-            : `⬆ ${nextDef.name} · $${cost.toLocaleString()}`;
+          : !techOk
+            ? `${nextDef.shortLabel} · buy ${techDef?.name ?? 'license'} in Unlocks`
+            : !inDrydock
+              ? `${nextDef.shortLabel} · upgrade in Drydock`
+              : `⬆ ${nextDef.name} · $${cost.toLocaleString()}`;
         return `<button type="button" class="primary-btn" data-upgrade-zone="${targetId}" ${!canUpgrade ? 'disabled' : ''}>${label}</button>`;
       }).join('')}</div>`;
     } else if (def.upgradeOnly) {
@@ -1523,7 +1531,7 @@ export class SimHud {
           ${nextCard}
         </div>
         ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">👷 Builders on retainer: ${snap.builderDiscountPct}% off every Drydock construction and refit price shown above.</div>` : ''}
-        <div class="sub-section-title">What Unlocks Automatically as You Level Up (No Extra Tech Fees!)</div>
+        <div class="sub-section-title">Tier Milestones (stars raise the ceiling; licenses cost cash)</div>
         <div class="submenu-grid wide">${tierCards}</div>`;
     }
 
@@ -1534,7 +1542,7 @@ export class SimHud {
             <strong>${offer.name}</strong>
             <span class="price">+$${offer.principal.toLocaleString()}</span>
           </div>
-          <div class="card-meta">${Math.round(offer.interestRate * 100)}% interest · $${offer.paymentPerLeg}/leg</div>
+          <div class="card-meta">${Math.round(offer.interestRate * 100)}% interest · $${offer.paymentPerDay}/day</div>
           <div class="card-sub">${offer.description}</div>
           <button type="button" class="primary-btn" data-take-loan="${offer.id}">Borrow $${offer.principal.toLocaleString()}</button>
         </div>`).join('');
@@ -1550,7 +1558,7 @@ export class SimHud {
         <div class="card" style="margin-bottom:10px;">
           <div class="card-head">
             <strong>Cash: $${snap.funds.toLocaleString()} · Net Equity: $${snap.netEquity.toLocaleString()}</strong>
-            <span class="pill ${snap.debtBalance > 0 ? 'warn-pill' : 'ok-pill'}">Total Debt: $${snap.debtBalance.toLocaleString()} ($${snap.debtPaymentPerLeg}/leg)</span>
+            <span class="pill ${snap.debtBalance > 0 ? 'warn-pill' : 'ok-pill'}">Total Debt: $${snap.debtBalance.toLocaleString()} ($${snap.debtPaymentPerDay}/day)</span>
           </div>
           ${
             snap.debtBalance > 0
@@ -1691,7 +1699,12 @@ export class SimHud {
           const def = ROOM_CATALOG[typeId];
           const reqTier = def.requiredTier ?? 1;
           const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
-          const unlocked = snap.progressionTier >= reqTier;
+          const tierOk = snap.progressionTier >= reqTier;
+          const techDef = def.requiredTech
+            ? TECH_CATALOG.find((t) => t.id === def.requiredTech)
+            : undefined;
+          const techOk = !def.requiredTech || snap.unlockedTech.includes(def.requiredTech);
+          const unlocked = tierOk && techOk;
           const active = this.toolMode === 'build' && this.selectedBuildRoom === typeId;
           const displayCost = this.sim.getDrydockCost(def.cost);
           const displayCellCost = this.sim.getDrydockCost(def.costPerCell);
@@ -1703,9 +1716,13 @@ export class SimHud {
                 <div class="card-head">
                   <span class="swatch" style="background:#${def.color.toString(16).padStart(6, '0')}"></span>
                   <strong>${def.name}</strong>
-                  <span class="pill locked-pill">Tier ${reqTier}</span>
+                  <span class="pill locked-pill">${tierOk ? 'LICENSE' : `Tier ${reqTier}`}</span>
                 </div>
-                <div class="card-sub">Auto-unlocks at <strong>${tierDef?.requirementLabel ?? `Tier ${reqTier}`}</strong> · ${def.chaosHint}</div>
+                <div class="card-sub">${
+                  tierOk
+                    ? `Buy the <strong>${techDef?.name ?? 'license'}</strong> in Unlocks ($${techDef?.cost ?? 0}).`
+                    : `Unlocks at <strong>${tierDef?.requirementLabel ?? `Tier ${reqTier}`}</strong>${techDef ? ` + ${techDef.name} license` : ''}.`
+                } ${def.chaosHint}</div>
               </div>`;
           }
 
@@ -1728,7 +1745,7 @@ export class SimHud {
                 <strong>${def.name}</strong>
                 <span class="price">${displayCost > 0 ? `$${displayCost}${snap.builderDiscountPct > 0 ? ` (-${snap.builderDiscountPct}%)` : ''}` : 'FREE'}</span>
               </div>
-              <div class="card-meta">${statLine}${def.upkeepPerLeg > 0 ? ` · -$${def.upkeepPerLeg}/leg` : ''}</div>
+              <div class="card-meta">${statLine}${def.upkeepPerDay > 0 ? ` · -$${def.upkeepPerDay}/day` : ''}</div>
               <div class="card-sub">${def.description}</div>
             </button>`;
         })
@@ -1760,7 +1777,7 @@ export class SimHud {
         : `
           <div class="card locked" style="margin-bottom:10px;">
             <div class="card-head"><strong>Smart Manager (Chief Purser AI)</strong><span class="pill locked-pill">Auto-Unlocks at Tier 2</span></div>
-            <div class="card-sub">Reach 2★ (18 Rep) or buy the Party Ferry to auto-unlock AI auto-dispatch. Meanwhile, assign crew to specific rooms for +30% speed &amp; VIP tips!</div>
+            <div class="card-sub">Buy the Smart Manager license in Unlocks to auto-dispatch crew. Meanwhile, assign crew to specific rooms for +30% speed &amp; revenue-linked tips!</div>
           </div>`;
 
       const roles: StaffRole[] = [
@@ -1827,7 +1844,12 @@ export class SimHud {
       const positionCards = roles
         .map((role) => {
           const info = STAFF_ROLE_INFO[role];
-          const unlocked = snap.progressionTier >= info.requiredTier;
+          const tierOk = snap.progressionTier >= info.requiredTier;
+          const techDef = info.requiredTech
+            ? TECH_CATALOG.find((t) => t.id === info.requiredTech)
+            : undefined;
+          const techOk = !info.requiredTech || snap.unlockedTech.includes(info.requiredTech);
+          const unlocked = tierOk && techOk;
           const hasBunk = snap.staff.length < snap.staffCapacity;
           const canHire = unlocked && hasBunk && snap.funds >= info.hireCost;
           const members = snap.staff.filter((m) => m.role === role);
@@ -1839,12 +1861,16 @@ export class SimHud {
                   <span class="pos-icon">${roleIcon[role]}</span>
                   <div class="pos-id">
                     <strong>${info.label}</strong>
-                    <span class="pos-meta">$${info.hireCost} hire · $${info.wagePerLeg}/leg</span>
+                    <span class="pos-meta">$${info.hireCost} hire · $${info.wagePerDay}/day</span>
                   </div>
-                  <span class="pill locked-pill">Tier ${info.requiredTier}</span>
+                  <span class="pill locked-pill">${tierOk ? 'LICENSE' : `Tier ${info.requiredTier}`}</span>
                 </div>
                 <div class="pos-perk">${info.perkSummary}</div>
-                <div class="pos-people"><div class="pos-empty">Unlocks at Tier ${info.requiredTier}.</div></div>
+                <div class="pos-people"><div class="pos-empty">${
+                  tierOk
+                    ? `Buy the ${techDef?.name ?? 'license'} in Unlocks ($${techDef?.cost ?? 0}).`
+                    : `Unlocks at Tier ${info.requiredTier}${techDef ? ` + ${techDef.name} license` : ''}.`
+                }</div></div>
               </div>`;
           }
 
@@ -1934,7 +1960,7 @@ export class SimHud {
                 <span class="pos-icon">${roleIcon[role]}</span>
                 <div class="pos-id">
                   <strong>${info.label}</strong>
-                  <span class="pos-meta">$${info.hireCost} hire · $${info.wagePerLeg}/leg</span>
+                  <span class="pos-meta">$${info.hireCost} hire · $${info.wagePerDay}/day</span>
                 </div>
                 <span class="pill ${members.length > 0 ? 'ok-pill' : 'micro-pill'}">${members.length} hired</span>
                 <button type="button" class="primary-btn crew-hire" data-hire-role="${role}" ${!canHire ? 'disabled' : ''}>
@@ -1951,7 +1977,7 @@ export class SimHud {
         <div class="drawer-header">
           <div>
             <h3>Crew & Smart Manager (${snap.staff.length} / ${snap.staffCapacity} Crew Cabin Bunks)</h3>
-            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Crew Cabin (1 bunk per 2 cells) in 🛏 Cabins to hire more.' : 'Tap a crew member to open their stationing options (+30%); housekeeping multi-selects cabins until weight is spent.'}</p>
+            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Crew Cabin (1 bunk per cell) in 🛏 Cabins to hire more.' : 'Tap a crew member to open their stationing options (+30%); housekeeping multi-selects cabins until weight is spent.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -2088,15 +2114,36 @@ export class SimHud {
           </div>`;
       }).join('');
 
+      const techCards = TECH_CATALOG.map((t) => {
+        const owned = snap.unlockedTech.includes(t.id);
+        const reqOk = snap.voyageNumber >= t.minVoyages && snap.stars >= t.minStars;
+        const canBuy = !owned && reqOk && snap.funds >= t.cost;
+        const reqLabel = `${t.minStars}★ · ${t.minVoyages} voyage${t.minVoyages === 1 ? '' : 's'}`;
+        return `
+          <div class="card ${owned ? 'owned' : ''}">
+            <div class="card-head">
+              <strong>${t.name}</strong>
+              <span class="${owned ? 'pill ok-pill' : 'price'}">${owned ? 'OWNED' : `$${t.cost}`}</span>
+            </div>
+            <div class="card-meta">${reqLabel}</div>
+            <div class="card-sub">${t.description} <strong>${t.unlocksText}</strong></div>
+            <button type="button" class="primary-btn" data-unlock-tech="${t.id}" ${!canBuy ? 'disabled' : ''}>
+              ${owned ? 'Licensed' : !reqOk ? `Requires ${reqLabel}` : snap.funds < t.cost ? `Need $${t.cost}` : `Buy License ($${t.cost})`}
+            </button>
+          </div>`;
+      }).join('');
+
       return `
         <div class="drawer-header">
           <div>
             <h3>SimTower Progression Ladder · Currently Tier ${snap.progressionTier}/4 (${'★'.repeat(snap.stars)} · Rep ${snap.reputation}${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''})</h3>
-            <p class="drawer-sub">No random tech paywalls! Earn Stars from profitable voyages OR commission a bigger Vessel Class to auto-unlock each entire Tier.</p>
+            <p class="drawer-sub">Stars raise your Tier ceiling. Room &amp; crew licenses are separate cash purchases below — no free auto-grants.</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
-        <div class="submenu-grid wide">${cards}</div>`;
+        <div class="submenu-grid wide">${cards}</div>
+        <div class="sub-section-title">Licenses &amp; Tech (cash purchases)</div>
+        <div class="submenu-grid wide">${techCards}</div>`;
     }
 
     if (menu === 'achievements') {
