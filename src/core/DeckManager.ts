@@ -491,7 +491,7 @@ export class DeckManager {
     return true;
   }
 
-  /** Reserved Boarding Gangway entry tile (Deck 0). Same XY footprint on every deck. */
+  /** Access marker follows the original core as new rows are inserted at the stern. */
   getGangwayCell(z = 0): { x: number; y: number } {
     return { x: gangwayX(this.footprint.width, this.decks.length, z), y: 0 };
   }

@@ -508,7 +508,7 @@ test('boarding ramps align with the reserved cell and leave one rail opening in 
     });
   });
   const save = starterSave();
-  save.sim.deckCount = 3; // Lower bow growth must not move the reserved boarding cell.
+  save.sim.deckCount = 3; // Two new stern rows move the original boarding cell and its rail opening together.
   save.sim.vesselClassId = 'party_ferry';
   await seed(page, save);
   await page.goto('/');
@@ -543,7 +543,7 @@ test('boarding ramps align with the reserved cell and leave one rail opening in 
       await page.locator('#btn-return-now').click();
       await expect(page.locator('#btn-return-drydock')).toBeVisible();
     }
-    const data = await inspect(), x = 5 + data.offset;
+    const data = await inspect(), x = 7 + data.offset;
     expect(data.drydock).toBe(phase === 'drydock');
     const rebuild = (items: typeof data.rails) => items.map(({ positions, matrix }) => {
       const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
