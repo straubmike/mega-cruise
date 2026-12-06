@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DeckManager, isGlassWall, isSlantedWall, WallSegment } from '@/core/DeckManager';
 import { ROOM_CATALOG, staffBunksForRoom } from '@/sim/data/catalog';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
-import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
+import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot, VesselClassId } from '@/sim/types';
 import { DeckMaterials } from '@/systems/DeckMaterials';
 import { RoomModels } from '@/systems/RoomModels';
 import { CABIN_PALETTES, isCabinType } from '@/systems/CabinMaterials';
@@ -11,6 +11,7 @@ import { PanelEnds, slantedPanelEnds, WallPanels } from '@/systems/WallPanels';
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
 import { bowLength, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
 import { buildSternBridge } from '@/systems/SternBridge';
+import { buildForwardBridge, hasForwardBridge } from '@/systems/ForwardBridge';
 import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
 import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
 import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
@@ -46,6 +47,7 @@ export class ShipRenderer {
   private activeGlazing: EdgeCell[] = [];
   private activeRooms: RoomInstance[] = [];
   private activeDeck = 0;
+  private vesselClassId: VesselClassId = 'coastal_bucket';
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.materials = new DeckMaterials(assets);
@@ -67,6 +69,7 @@ export class ShipRenderer {
   }
 
   redraw(deck: DeckManager, snap: SimSnapshot): void {
+    this.vesselClassId = snap.vesselClassId;
     this.elevation = deckElevation(deck.getActiveDeck());
     this.forwardOffset = deckOffsetX(deck.getActiveDeck());
     const stairsSig = deck
@@ -74,7 +77,7 @@ export class ShipRenderer {
       .map((s) => `${s.x},${s.y},${s.graphic}`)
       .sort()
       .join(';');
-    const signature = `${deck.getWidth()},${deck.getHeight()},${deck.getActiveDeck()},${deck.getDeckCount()}|${stairsSig}`;
+    const signature = `${snap.vesselClassId}|${deck.getWidth()},${deck.getHeight()},${deck.getActiveDeck()},${deck.getDeckCount()}|${stairsSig}`;
     if (signature !== this.hullSignature) {
       this.hullSignature = signature;
       this.buildHull(deck);
@@ -255,7 +258,13 @@ export class ShipRenderer {
     }
     // The wheelhouse belongs to the top deck; lower cutaways have no bridge geometry.
     const center = (height - 1) / 2;
-    if (activeDeck === deckManager.getDeckCount() - 1) buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
+    if (activeDeck === deckManager.getDeckCount() - 1) {
+      if (hasForwardBridge(this.vesselClassId)) {
+        buildForwardBridge(this.hull, a, deckManager.getWidth(activeDeck), height, deckManager.getDeckCount());
+      } else {
+        buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
+      }
+    }
     // Bow bollards, a brass capstan, and a recessed blue foredeck accent.
     const foredeckLength = bowLength(height);
     a.cylinder(this.hull, width + foredeckLength * 0.34, deckElevation(0) + 0.09, center, 0.3, 0.18, 0x9c8150, 0.55);

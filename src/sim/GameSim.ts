@@ -4,21 +4,20 @@ import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
   HOUSEKEEPING_BUDGET,
-  HULL_REFITS,
   JANITOR_CELL_BUDGET,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
   SHIP_CLASSES,
   STAFF_NAME_POOL,
   STAFF_ROLE_INFO,
-  isCrewCabinTooSmall,
+  isRoomTooSmall,
   staffBunksForRoom,
   TECH_CATALOG,
 } from '@/sim/data/catalog';
 import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
-import { LOAN_OFFERS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { LOAN_OFFERS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import {
   getAssignedRoomIds,
@@ -49,6 +48,7 @@ import {
   OwnedShip,
   PassengerStats,
   PlacementRotation,
+  PortDef,
   ProgressionTier,
   ProjectedVoyagePL,
   RoomEnvInfo,
@@ -114,8 +114,10 @@ export class GameSim {
   private voyageNumber = 0;
   private funds = 10000;
   private debtBalance = 0;
-  private debtPaymentPerLeg = 0;
+  private debtPaymentPerDay = 0;
   private reputation = 5;
+  /** Completed voyages. Builders only earn their drydock discount after one. */
+  private sailedVoyages = 0;
   private vesselClassId: VesselClassId = 'coastal_bucket';
   private activeShipId = 'ship-1';
   private activeBerth = 0;
@@ -141,6 +143,7 @@ export class GameSim {
   private rooms: RoomInstance[] = [];
   private staff: StaffMember[] = [];
   private unlockedTech = new Set<TechId>();
+  /** Retained for fleet save compatibility; legacy hull-refit menu removed by economy v2. */
   private completedRefits = new Set<string>();
   private smartManagerEnabled = false;
   /**
@@ -193,7 +196,6 @@ export class GameSim {
   private voyageBoredomSum = 0;
   private voyageHealthSum = 0;
   private voyageClogsCount = 0;
-  private tipAccumSec = 0;
   private drydockTickAccumSec = 0;
 
   private listeners = new Set<Listener>();
@@ -245,9 +247,10 @@ export class GameSim {
       unlockedTech: [...this.unlockedTech],
       stats: { ...this.stats },
       voyageNumber: this.voyageNumber,
+      sailedVoyages: this.sailedVoyages,
       funds: Math.round(this.funds),
       debtBalance: Math.round(this.debtBalance),
-      debtPaymentPerLeg: Math.round(this.debtPaymentPerLeg),
+      debtPaymentPerDay: Math.round(this.debtPaymentPerDay),
       reputation: Math.round(this.reputation),
       vesselClassId: this.vesselClassId,
       hullWidth: this.hullWidth,
@@ -275,9 +278,15 @@ export class GameSim {
     if (!raw || raw.v !== 1 || typeof raw.funds !== 'number') return false;
     this.phase = 'drydock';
     this.voyageNumber = Number(raw.voyageNumber ?? 0);
+    this.sailedVoyages = Math.max(
+      0,
+      Number(raw.sailedVoyages ?? raw.voyageNumber ?? 0)
+    );
     this.funds = Number(raw.funds ?? 2200);
     this.debtBalance = Number(raw.debtBalance ?? 0);
-    this.debtPaymentPerLeg = Number(raw.debtPaymentPerLeg ?? 0);
+    this.debtPaymentPerDay = Number(
+      raw.debtPaymentPerDay ?? raw.debtPaymentPerLeg ?? 0
+    );
     this.reputation = Number(raw.reputation ?? 5);
     this.vesselClassId = (raw.vesselClassId as VesselClassId) ?? 'coastal_bucket';
     this.activeShipId = typeof raw.activeShipId === 'string' ? raw.activeShipId : 'ship-1';
@@ -294,6 +303,7 @@ export class GameSim {
           !Number.isInteger(ship.deckCount) || ship.deckCount < 1 ||
           !Array.isArray(ship.rooms) || !Array.isArray(ship.staff)) continue;
         this.inactiveShips.set(ship.id, structuredClone({ ...ship,
+          hullWidth: resolveSavedHullWidth(ship.vesselClassId, ship.hullWidth),
           staff: ship.staff.map(normalizeStaffMember), completedRefits: ship.completedRefits ?? [],
         }));
         berths.add(ship.berth);
@@ -303,18 +313,30 @@ export class GameSim {
       ...[this.activeShipId, ...this.inactiveShips.keys()].map((id) => (Number(id.replace('ship-', '')) || 1) + 1));
     this.completedRefits = new Set((raw.completedRefits as string[]) ?? []);
     this.unlockedTech = new Set((raw.unlockedTech as TechId[]) ?? []);
-    this.hullWidth = Number(raw.hullWidth ?? 6);
+    this.hullWidth = resolveSavedHullWidth(this.vesselClassId, Number(raw.hullWidth ?? 6));
     this.hullHeight = Number(raw.hullHeight ?? 4);
     this.deckCount = Number(raw.deckCount ?? 1);
     this.completedMilestones = new Set((raw.completedMilestones as string[]) ?? []);
     this.unlockedAchievements = new Set((raw.unlockedAchievements as string[]) ?? []);
     this.totalLoansTaken = Number(raw.totalLoansTaken ?? 0);
     this.survivedOutbreak = Boolean(raw.survivedOutbreak);
-    this.rooms = Array.isArray(raw.rooms) ? (raw.rooms as RoomInstance[]) : [];
+    this.rooms = Array.isArray(raw.rooms) ? structuredClone(raw.rooms as RoomInstance[]) : [];
     this.staff = Array.isArray(raw.staff)
       ? (raw.staff as StaffMember[]).map((s) => normalizeStaffMember(s))
       : [];
     this.smartManagerEnabled = Boolean(raw.smartManagerEnabled);
+    if (Array.isArray(raw.unlockedTech)) {
+      this.unlockedTech = new Set(raw.unlockedTech as TechId[]);
+    } else {
+      // Legacy saves predate purchased licenses: they auto-granted tech by
+      // star/voyage progress. Re-grant what they already qualified for so a
+      // reload never locks rooms or crew the player was using.
+      this.unlockedTech = new Set(
+        TECH_CATALOG.filter(
+          (t) => this.getStars() >= t.minStars && this.voyageNumber >= t.minVoyages
+        ).map((t) => t.id)
+      );
+    }
     this.selectedRoute = Array.isArray(raw.selectedRoute) && raw.selectedRoute.length > 0
       ? (raw.selectedRoute as string[])
       : ['bait_bay'];
@@ -340,7 +362,7 @@ export class GameSim {
   private seedStarterShip(): void {
     // Clean empty 10×6 Coastal Bucket with $10,000 startup capital — build every room, wall, and hire from scratch!
     this.pushLog(
-      'Welcome aboard your 10×6 Coastal Bucket ($10,000 capital)! Leave a Hallway from the ⚓ Gangway, zone Cabins along the hull windows for +25% Ocean View fares, add Food & Heads, and Set Sail!',
+      'Welcome aboard your 10×6 Coastal Bucket ($10,000 capital)! Leave a Hallway from the ⚓ Gangway, zone Cabins along the hull windows for +15%+ Ocean View fares, add Food & Heads, and Set Sail!',
       'info'
     );
   }
@@ -655,18 +677,12 @@ export class GameSim {
   }
 
   /**
-   * Automatically synchronizes unlocked rooms, upgrades, crew roles, cruise lengths, and Smart Manager
-   * to the player's current SimTower Progression Tier (no random separate tech-card paywall!).
+   * Synchronizes cruise lengths to the player's current SimTower Progression Tier.
+   * Room, crew, and ability licenses stay real cash purchases in TECH_CATALOG.
    */
   private syncTierUnlocks(announce = true): string[] {
     const tier = this.getProgressionTier();
     const newlyUnlocked: string[] = [];
-    const tierTechMap: Record<ProgressionTier, TechId[]> = {
-      1: ['unlock_slots'],
-      2: ['smart_manager', 'unlock_cabin', 'unlock_buffet', 'unlock_blackjack', 'unlock_pool', 'unlock_brig', 'flag_locker'],
-      3: ['unlock_deluxe_cabin', 'unlock_restaurant', 'unlock_medbay', 'multi_port'],
-      4: ['unlock_theater'],
-    };
     const tierLengths: Record<ProgressionTier, CruiseLengthId[]> = {
       1: ['day_trip'],
       2: ['weekend'],
@@ -674,15 +690,9 @@ export class GameSim {
       4: ['perpetual'],
     };
 
+    // Stars/tier unlock cruise lengths. Tech cards stay real cash purchases:
+    // `syncTierUnlocks` must not hand out TECH_CATALOG items for free.
     for (let t = 1 as ProgressionTier; t <= tier; t = (t + 1) as ProgressionTier) {
-      for (const tech of tierTechMap[t]) {
-        if (!this.unlockedTech.has(tech)) {
-          this.unlockedTech.add(tech);
-          if (tech === 'smart_manager') {
-            this.smartManagerEnabled = true;
-          }
-        }
-      }
       for (const len of tierLengths[t]) {
         if (!this.unlockedCruiseLengths.has(len)) {
           this.unlockedCruiseLengths.add(len);
@@ -769,11 +779,12 @@ export class GameSim {
    */
   getProjectedVoyagePL(): ProjectedVoyagePL {
     const cap = this.getCapacity();
-    const fillRatio = clamp(0.78 + this.reputation * 0.0025, 0.78, 1);
-    const estPassengers = cap > 0 ? Math.min(cap, Math.max(1, Math.round(cap * fillRatio))) : 0;
+    const estPassengers = this.computePassengerDemand(cap);
     const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
     const routePorts = this.selectedRoute.map((id) => getPortById(id)!).filter(Boolean);
     const legs = Math.max(1, routePorts.length);
+    const totalDays = this.getVoyageDayCount();
+    const isPerpetual = lengthDef.days === null;
     const flagDef = FLAG_CATALOG[this.activeFlag];
     const avgCabinFare = this.computeAverageCabinFare();
 
@@ -783,13 +794,33 @@ export class GameSim {
     if (routePorts.length > 0) {
       let spendSum = 0;
       for (const port of routePorts) {
-        estTickets += Math.round(
-          estPassengers * avgCabinFare * port.ticketMultiplier * lengthDef.fareMultiplier
-        );
-        estPortFees += Math.round(port.portFee * flagDef.portFeeMultiplier);
         spendSum += port.spendMultiplier;
       }
       avgSpendMult = spendSum / routePorts.length;
+      // Perpetual bills one port cycle; timed cruises bill once per voyage.
+      const billedPorts = isPerpetual ? routePorts.slice(0, 1) : routePorts;
+      for (const port of billedPorts) {
+        estPortFees += Math.round(port.portFee * flagDef.portFeeMultiplier);
+      }
+      if (isPerpetual) {
+        const port = billedPorts[0];
+        if (port) {
+          estTickets = Math.round(
+            estPassengers * avgCabinFare * port.ticketMultiplier * lengthDef.fareMultiplier
+          );
+        }
+      } else {
+        const avgPortTicketMult =
+          routePorts.reduce((sum, p) => sum + p.ticketMultiplier, 0) / routePorts.length;
+        const stopBonus = 1 + Math.max(0, routePorts.length - 1) * 0.12;
+        estTickets = Math.round(
+          estPassengers *
+            avgCabinFare *
+            avgPortTicketMult *
+            lengthDef.fareMultiplier *
+            stopBonus
+        );
+      }
     }
 
     const staffing = this.computeRoomStaffingMap();
@@ -801,6 +832,18 @@ export class GameSim {
     const softFitNotes: string[] = [];
     const uncovered = getUncoveredCabinIds(this.rooms, this.staff);
     const uncoveredJanitor = getUncoveredJanitorRoomIds(this.rooms, this.staff);
+
+    // Global per-category demand pool: a room split cannot create extra guests.
+    const categoryCapacity: Record<string, number> = {};
+    for (const room of this.rooms) {
+      const def = ROOM_CATALOG[room.typeId];
+      const staffMult = staffing[room.id]?.multiplier ?? 1;
+      if (def.countMode !== 'per_cell' || def.servePerCell <= 0 || room.broken || staffMult <= 0) {
+        continue;
+      }
+      categoryCapacity[def.category] =
+        (categoryCapacity[def.category] ?? 0) + room.cells.length * def.servePerCell;
+    }
 
     if (estPassengers > 0) {
       for (const room of this.rooms) {
@@ -830,9 +873,14 @@ export class GameSim {
         }
         if (def.spendPerGuest <= 0) continue;
         const sizeSpendMult = sizeFit?.spendMult ?? 1;
+        const totalCatCap = categoryCapacity[def.category] ?? 0;
+        const shareRatio =
+          def.countMode === 'per_cell' && totalCatCap > 0
+            ? Math.min(1, estPassengers / totalCatCap)
+            : 0;
         const served =
           def.countMode === 'per_cell'
-            ? Math.min(estPassengers, Math.round(room.cells.length * def.servePerCell * staffMult))
+            ? room.cells.length * def.servePerCell * shareRatio
             : Math.min(estPassengers, def.capacity);
         estOnboardSpend +=
           (def.spendPerGuest *
@@ -840,7 +888,7 @@ export class GameSim {
             avgSpendMult *
             0.9 *
             sizeSpendMult *
-            Math.min(1.45, Math.max(0.35, staffMult)) *
+            Math.min(1.45, Math.max(0, staffMult)) *
             totalSec) /
           26;
       }
@@ -848,11 +896,14 @@ export class GameSim {
     estOnboardSpend = Math.round(estOnboardSpend);
 
     const estRoomUpkeep =
-      this.rooms.reduce((s, r) => s + ROOM_CATALOG[r.typeId].upkeepPerLeg, 0) * legs;
+      this.rooms.reduce((s, r) => s + ROOM_CATALOG[r.typeId].upkeepPerDay, 0) * totalDays;
     const estStaffWages =
-      Math.round(this.staff.reduce((s, st) => s + st.wagePerLeg, 0) * flagDef.wageMultiplier) * legs;
+      Math.round(this.staff.reduce((s, st) => s + st.wagePerDay, 0) * flagDef.wageMultiplier) *
+      totalDays;
     const estLoanPayments =
-      this.debtBalance > 0 ? Math.min(this.debtBalance, this.debtPaymentPerLeg * legs) : 0;
+      this.debtBalance > 0
+        ? Math.min(this.debtBalance, this.debtPaymentPerDay * totalDays)
+        : 0;
 
     const estGrossRevenue = estTickets + estOnboardSpend;
     const estTotalExpenses = estPortFees + estRoomUpkeep + estStaffWages + estLoanPayments;
@@ -920,6 +971,28 @@ export class GameSim {
     return this.rooms.reduce((sum, r) => sum + ROOM_CATALOG[r.typeId].capacity, 0);
   }
 
+  /**
+   * RCT-style soft demand: non-cabin venues draw guests, reputation weights
+   * how many actually book, and cabin berths remain the hard ceiling.
+   */
+  private computePassengerDemand(berthCapacity = this.getCapacity()): number {
+    if (berthCapacity <= 0) return 0;
+    const venueAppeal = this.rooms.reduce((sum, room) => {
+      const def = ROOM_CATALOG[room.typeId];
+      if (def.category === 'cabin' || def.category === 'hallway') return sum;
+      return sum + (def.appeal ?? 0) * room.cells.length;
+    }, 0);
+    const repMult = clamp(0.55 + this.reputation * 0.005, 0.55, 1.25);
+    const effectiveDemand = Math.round(venueAppeal * repMult);
+    return Math.min(berthCapacity, Math.max(2, effectiveDemand));
+  }
+
+  /** Days billed for the current cruise (perpetual bills one day per cycle). */
+  private getVoyageDayCount(): number {
+    const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
+    return lengthDef.days === null ? 1 : lengthDef.days;
+  }
+
   getStaffCapacity(): number {
     return this.rooms.reduce((sum, r) => sum + staffBunksForRoom(r.typeId, r.cells.length), 0);
   }
@@ -962,7 +1035,7 @@ export class GameSim {
       {
         id: 'ms_crew_up',
         title: 'Build Your Crew',
-        detail: 'Hire 2 crew members OR reach Tier 2 to auto-unlock Smart Manager.',
+        detail: 'Hire 2 crew members, then buy the Smart Manager license in Unlocks.',
         rewardFunds: 1000,
         completed: this.completedMilestones.has('ms_crew_up'),
       },
@@ -1080,19 +1153,9 @@ export class GameSim {
     }
   }
 
-  /** Ports of call cap by selected cruise duration (day tripper 1, weekend 2, 5-day week / perpetual 4). */
+  /** Ports of call cap by selected cruise duration. */
   getMaxRouteStops(): number {
-    switch (this.selectedCruiseLength) {
-      case 'day_trip':
-        return 1;
-      case 'weekend':
-        return 2;
-      case 'week_liner':
-      case 'perpetual':
-        return 4;
-      default:
-        return 1;
-    }
+    return CRUISE_LENGTHS[this.selectedCruiseLength].maxStops;
   }
 
   /** Drop trailing ports when the selected duration allows fewer stops. */
@@ -1104,8 +1167,25 @@ export class GameSim {
   }
 
   isRoomUnlocked(typeId: RoomTypeId): boolean {
-    const reqTier = ROOM_CATALOG[typeId].requiredTier ?? 1;
-    return this.getProgressionTier() >= reqTier;
+    const def = ROOM_CATALOG[typeId];
+    const reqTier = def.requiredTier ?? 1;
+    if (this.getProgressionTier() < reqTier) return false;
+    return !def.requiredTech || this.unlockedTech.has(def.requiredTech);
+  }
+
+  /** Human-readable reason a room or staff role is still locked. */
+  private roomUnlockMessage(typeId: RoomTypeId): string {
+    const def = ROOM_CATALOG[typeId];
+    const reqTier = def.requiredTier ?? 1;
+    if (this.getProgressionTier() < reqTier) {
+      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
+      return `${def.name} unlocks at ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}.`;
+    }
+    if (def.requiredTech) {
+      const tech = TECH_CATALOG.find((t) => t.id === def.requiredTech);
+      return `${def.name} requires the ${tech?.name ?? 'required license'} license (buy it in Unlocks).`;
+    }
+    return `${def.name} is locked.`;
   }
 
   /** Shared by construction, blueprint preflight and placement previews. */
@@ -1180,12 +1260,31 @@ export class GameSim {
   }
 
   isStaffRoleUnlocked(role: StaffRole): boolean {
-    const reqTier = STAFF_ROLE_INFO[role].requiredTier;
-    return this.getProgressionTier() >= reqTier;
+    const info = STAFF_ROLE_INFO[role];
+    if (this.getProgressionTier() < info.requiredTier) return false;
+    return !info.requiredTech || this.unlockedTech.has(info.requiredTech);
+  }
+
+  private staffRoleUnlockMessage(role: StaffRole): string {
+    const info = STAFF_ROLE_INFO[role];
+    if (this.getProgressionTier() < info.requiredTier) {
+      return `${info.label} unlocks at Tier ${info.requiredTier}.`;
+    }
+    if (info.requiredTech) {
+      const tech = TECH_CATALOG.find((t) => t.id === info.requiredTech);
+      return `${info.label} requires the ${tech?.name ?? 'required license'} license (buy it in Unlocks).`;
+    }
+    return `${info.label} is locked.`;
   }
 
   getBuilderDiscountPct(): number {
-    return Math.min(24, this.staff.filter((member) => member.role === 'builder').length * 8);
+    // Builders only earn their discount after one completed voyage; this blocks
+    // hire-for-one-build-then-fire arbitrage.
+    return Math.min(
+      24,
+      this.staff.filter((member) => member.role === 'builder' && this.sailedVoyages >= 1).length *
+        8
+    );
   }
 
   getDrydockCost(baseCost: number): number {
@@ -1339,7 +1438,7 @@ export class GameSim {
       voyageNumber: this.voyageNumber,
       funds: Math.round(this.funds),
       debtBalance: Math.round(this.debtBalance),
-      debtPaymentPerLeg: Math.round(this.debtPaymentPerLeg),
+      debtPaymentPerDay: Math.round(this.debtPaymentPerDay),
       netEquity: this.getNetEquity(),
       reputation: Math.round(this.reputation),
       stars: this.getStars(),
@@ -1389,13 +1488,12 @@ export class GameSim {
       drydockLaborCostPerMinute: Math.round(
         this.staff
           .filter((member) => ['janitor', 'housekeeping', 'mechanic'].includes(member.role))
-          .reduce((sum, member) => sum + member.wagePerLeg / 2, 0)
+          .reduce((sum, member) => sum + member.wagePerDay / 2, 0)
       ),
       builderDiscountPct: this.getBuilderDiscountPct(),
       rooms: this.rooms.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c })) })),
       staff: this.staff.map((s) => ({ ...s })),
       unlockedTech: [...this.unlockedTech],
-      completedRefits: [...this.completedRefits],
       activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
       lastSummary: this.lastSummary ? { ...this.lastSummary } : null,
       voyageHistory: [...this.voyageHistory],
@@ -1440,12 +1538,7 @@ export class GameSim {
       return { ok: false, message: 'Return to Drydock before zoning rooms.' };
     }
     if (!this.isRoomUnlocked(typeId)) {
-      const reqTier = ROOM_CATALOG[typeId].requiredTier ?? 2;
-      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
-      return {
-        ok: false,
-        message: `${ROOM_CATALOG[typeId].name} unlocks automatically at ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}!`,
-      };
+      return { ok: false, message: this.roomUnlockMessage(typeId) };
     }
 
     const def = ROOM_CATALOG[typeId];
@@ -1521,10 +1614,10 @@ export class GameSim {
       return { ok: true };
     }
 
-    if (isCrewCabinTooSmall(typeId, cells.length)) {
+    if (isRoomTooSmall(typeId, cells.length)) {
       return {
         ok: false,
-        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — drag a larger zone).`,
+        message: `${def.name} requires at least ${def.minCells} cells.`,
       };
     }
     // If service zone touches an existing zone of same type, expand that zone
@@ -1612,12 +1705,7 @@ export class GameSim {
     const placementError = this.getRoomPlacementError(typeId, [{ x, y }], z);
     if (placementError) return { ok: false, message: placementError };
     if (!this.isRoomUnlocked(typeId)) {
-      const reqTier = ROOM_CATALOG[typeId].requiredTier ?? 2;
-      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
-      return {
-        ok: false,
-        message: `${ROOM_CATALOG[typeId].name} unlocks automatically at ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}!`,
-      };
+      return { ok: false, message: this.roomUnlockMessage(typeId) };
     }
     if (this.isAccessReserved(x, y, z)) {
       return { ok: false, message: this.accessBlockMessage(z, typeId === 'hallway') };
@@ -1650,10 +1738,10 @@ export class GameSim {
       return { ok: true };
     }
 
-    if (isCrewCabinTooSmall(typeId, 1)) {
+    if (isRoomTooSmall(typeId, 1)) {
       return {
         ok: false,
-        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — drag a larger zone).`,
+        message: `${def.name} requires at least ${def.minCells} cells.`,
       };
     }
 
@@ -1703,12 +1791,7 @@ export class GameSim {
     const placementError = this.getRoomPlacementError(typeId, cells, z, rotation);
     if (placementError) return { ok: false, message: placementError };
     if (!this.isRoomUnlocked(typeId)) {
-      const reqTier = ROOM_CATALOG[typeId].requiredTier ?? 2;
-      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
-      return {
-        ok: false,
-        message: `${ROOM_CATALOG[typeId].name} unlocks automatically at ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}!`,
-      };
+      return { ok: false, message: this.roomUnlockMessage(typeId) };
     }
     const def = ROOM_CATALOG[typeId];
     const isHallway = typeId === 'hallway';
@@ -1733,10 +1816,10 @@ export class GameSim {
         };
       }
     }
-    if (isCrewCabinTooSmall(typeId, placeCells.length)) {
+    if (isRoomTooSmall(typeId, placeCells.length)) {
       return {
         ok: false,
-        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — copy a larger zone).`,
+        message: `${def.name} requires at least ${def.minCells} cells.`,
       };
     }
     const vessel = VESSEL_CLASSES[this.vesselClassId];
@@ -1838,13 +1921,14 @@ export class GameSim {
       return { ok: false, message: `${curDef.name} is already at max tier!` };
     }
     const nextDef = ROOM_CATALOG[nextTypeId];
-    const reqTier = nextDef.requiredTier ?? 1;
-    if (this.getProgressionTier() < reqTier) {
-      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
+    if (isRoomTooSmall(nextTypeId, room.cells.length)) {
       return {
         ok: false,
-        message: `${nextDef.name} unlocks automatically at ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}!`,
+        message: `${nextDef.name} requires at least ${nextDef.minCells} cells.`,
       };
+    }
+    if (!this.isRoomUnlocked(nextTypeId)) {
+      return { ok: false, message: this.roomUnlockMessage(nextTypeId) };
     }
 
     const extraCap = Math.max(0, nextDef.capacity - curDef.capacity);
@@ -1985,46 +2069,6 @@ export class GameSim {
     return { ok: true };
   }
 
-  applyRefit(refitId: string): { ok: boolean; message?: string } {
-    if (this.phase !== 'drydock') {
-      return { ok: false, message: 'Drydock refits can only be done in port!' };
-    }
-    if (this.completedRefits.has(refitId)) {
-      return { ok: false, message: 'Refit already completed.' };
-    }
-    const refit = HULL_REFITS.find((r) => r.id === refitId);
-    if (!refit) return { ok: false, message: 'Unknown refit.' };
-    if (refit.addDeck) {
-      const error = this.getDeckAdditionError();
-      if (error) return { ok: false, message: error };
-    }
-    if (refit.requiresRefitId && !this.completedRefits.has(refit.requiresRefitId)) {
-      return { ok: false, message: 'Complete the previous hull refit first.' };
-    }
-    if (refit.minStars && this.getStars() < refit.minStars) {
-      return { ok: false, message: `Requires ${refit.minStars}★ rating.` };
-    }
-    const refitCost = this.getDrydockCost(refit.cost);
-    if (this.funds < refitCost) {
-      return { ok: false, message: `Need $${refitCost} for drydock refit.` };
-    }
-
-    this.funds -= refitCost;
-    this.completedRefits.add(refitId);
-
-    if (refit.targetWidth && refit.targetHeight) {
-      this.deckCallbacks.onResizeFootprint(refit.targetWidth, refit.targetHeight);
-    }
-    if (refit.addDeck) {
-      this.deckCallbacks.onAddDeck();
-    }
-
-    this.pushLog(`Drydock Refit Complete: ${refit.name} (-$${refitCost})!`, 'good');
-    this.checkMilestones();
-    this.emit();
-    return { ok: true };
-  }
-
   // ── VESSEL DESIGN UPGRADES (STRUCTURAL CAPS) & BANK LOANS ───────────────────────────────
 
   widenVesselHull(): { ok: boolean; message?: string } {
@@ -2041,7 +2085,8 @@ export class GameSim {
       return { ok: false, message: `Need $${widenCost.toLocaleString()} (take a Bank Loan if short!).` };
     }
     this.funds -= widenCost;
-    this.hullWidth = Math.min(v.maxWidth, this.hullWidth + 2);
+    const lengthGain = this.vesselClassId === 'mega_leviathan' ? 3 : 2;
+    this.hullWidth = Math.min(v.maxWidth, this.hullWidth + lengthGain);
     this.hullHeight = Math.min(v.maxHeight, this.hullHeight + 1);
     this.deckCallbacks.onResizeFootprint(this.hullWidth, this.hullHeight);
     this.pushLog(`Widened ${v.name} hull to ${this.hullWidth}×${this.hullHeight} (-$${widenCost}).`, 'good');
@@ -2122,7 +2167,7 @@ export class GameSim {
     const tierAfter = this.getProgressionTier();
     if (tierAfter > tierBefore) {
       const unlocked = this.syncTierUnlocks(true);
-      this.pushLog(`TIER ${tierAfter} UNLOCKED! Auto-unlocked: ${unlocked[0] ?? 'new upgrades'}!`, 'good');
+      this.pushLog(`TIER ${tierAfter} UNLOCKED! New tier: ${unlocked[0] ?? 'upgrades'} — buy licenses in Unlocks.`, 'good');
     } else {
       this.syncTierUnlocks(false);
     }
@@ -2138,10 +2183,10 @@ export class GameSim {
     const totalOwed = Math.round(offer.principal * (1 + offer.interestRate));
     this.funds += offer.principal;
     this.debtBalance += totalOwed;
-    this.debtPaymentPerLeg += offer.paymentPerLeg;
+    this.debtPaymentPerDay += offer.paymentPerDay;
     this.totalLoansTaken += 1;
     this.pushLog(
-      `Bank Loan Approved: +$${offer.principal.toLocaleString()} cash (owe $${totalOwed.toLocaleString()} @ $${offer.paymentPerLeg}/leg).`,
+      `Bank Loan Approved: +$${offer.principal.toLocaleString()} cash (owe $${totalOwed.toLocaleString()} @ $${offer.paymentPerDay}/day).`,
       'warn'
     );
     this.checkMilestones();
@@ -2157,10 +2202,10 @@ export class GameSim {
     this.debtBalance -= pay;
     if (this.debtBalance <= 0) {
       this.debtBalance = 0;
-      this.debtPaymentPerLeg = 0;
+      this.debtPaymentPerDay = 0;
       this.pushLog('Paid off all maritime loans — 100% debt-free!', 'good');
     } else {
-      this.debtPaymentPerLeg = Math.min(this.debtPaymentPerLeg, Math.max(120, Math.round(this.debtBalance * 0.14)));
+      this.debtPaymentPerDay = Math.min(this.debtPaymentPerDay, Math.max(120, Math.round(this.debtBalance * 0.14)));
       this.pushLog(`Paid down $${pay.toLocaleString()} debt (remaining: $${this.debtBalance.toLocaleString()}).`, 'good');
     }
     this.emit();
@@ -2171,13 +2216,13 @@ export class GameSim {
 
   hireStaff(role: StaffRole): { ok: boolean; message?: string; staffId?: string } {
     if (!this.isStaffRoleUnlocked(role)) {
-      return { ok: false, message: `Unlock ${STAFF_ROLE_INFO[role].label} tech first.` };
+      return { ok: false, message: this.staffRoleUnlockMessage(role) };
     }
     const staffCap = this.getStaffCapacity();
     if (this.staff.length >= staffCap) {
       return {
         ok: false,
-        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone or enlarge a Crew Cabin (1 bunk per 2 cells) first.`,
+        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone or enlarge a Crew Cabin (1 bunk per cell) first.`,
       };
     }
     const info = STAFF_ROLE_INFO[role];
@@ -2194,7 +2239,7 @@ export class GameSim {
       id: `staff-${this.nextStaffSeq++}`,
       name,
       role,
-      wagePerLeg: info.wagePerLeg,
+      wagePerDay: info.wagePerDay,
       assignedRoomId: null,
       assignedRoomIds: [],
       activeRoomId: null,
@@ -2202,7 +2247,7 @@ export class GameSim {
     };
     this.staff.push(member);
     if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
-    this.pushLog(`Hired ${info.label} ${name} ($${info.wagePerLeg}/leg).`, 'good');
+    this.pushLog(`Hired ${info.label} ${name} ($${info.wagePerDay}/day).`, 'good');
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
@@ -2214,7 +2259,17 @@ export class GameSim {
     if (idx === -1) return;
     const [removed] = this.staff.splice(idx, 1);
     this.voyageDispatchLock.delete(removed.id);
-    this.pushLog(`Released ${removed.name} from crew roster.`, 'info');
+    // A builder who has not yet sailed earns no discount, but still costs one
+    // day's wage in severance if released before their first voyage.
+    if (removed.role === 'builder' && this.sailedVoyages < 1) {
+      this.funds -= removed.wagePerDay;
+      this.pushLog(
+        `Released ${removed.name} before their first voyage (-$${removed.wagePerDay} severance).`,
+        'info'
+      );
+    } else {
+      this.pushLog(`Released ${removed.name} from crew roster.`, 'info');
+    }
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }
@@ -2483,9 +2538,8 @@ export class GameSim {
     this.lastSummary = null;
     this.firedEventIdsThisVoyage.clear();
 
-    // Fill rate scales from 78% to 100% based on reputation (never exceeds cabin berth capacity!)
-    const fillRatio = clamp(0.78 + this.reputation * 0.0025, 0.78, 1);
-    this.passengers = Math.min(cap, Math.max(1, Math.round(cap * fillRatio)));
+    // Soft demand: reputation + venue appeal fill the berths (never exceeds capacity).
+    this.passengers = this.computePassengerDemand(cap);
 
     // Reset tallies
     this.voyageTicketRev = 0;
@@ -2503,7 +2557,6 @@ export class GameSim {
     this.voyageBoredomSum = 0;
     this.voyageHealthSum = 0;
     this.voyageClogsCount = 0;
-    this.tipAccumSec = 0;
 
     // Slight fresh start on passenger hunger/boredom as new guests board
     this.stats.happiness = clamp(this.stats.happiness * 0.4 + 48, 45, 92);
@@ -2511,16 +2564,26 @@ export class GameSim {
     this.stats.boredom = 80;
     this.stats.health = clamp(this.stats.health * 0.5 + 46, 55, 96);
 
-    // Upfront ticket fares across all legs in route (scaled by Cruise Duration!)
+    // Tickets are billed once per voyage using the average itinerary multiplier
+    // plus a small stop bonus. Perpetual cruises bill each port cycle instead.
     const routePorts = this.selectedRoute.map((id) => getPortById(id)!).filter(Boolean);
     const cabinQualityBonus = this.computeAverageCabinFare();
     const flagDef = FLAG_CATALOG[this.activeFlag];
     let totalTickets = 0;
-    for (const port of routePorts) {
-      totalTickets += Math.round(
-        this.passengers * cabinQualityBonus * port.ticketMultiplier * lengthDef.fareMultiplier
+    if (!this.isPerpetualVoyage && routePorts.length > 0) {
+      const avgPortTicketMult =
+        routePorts.reduce((sum, p) => sum + p.ticketMultiplier, 0) / routePorts.length;
+      const stopBonus = 1 + Math.max(0, routePorts.length - 1) * 0.12;
+      totalTickets = Math.round(
+        this.passengers *
+          cabinQualityBonus *
+          avgPortTicketMult *
+          lengthDef.fareMultiplier *
+          stopBonus
       );
-      this.voyagePortFees += Math.round(port.portFee * flagDef.portFeeMultiplier);
+      for (const port of routePorts) {
+        this.voyagePortFees += Math.round(port.portFee * flagDef.portFeeMultiplier);
+      }
     }
     this.voyageTicketRev = totalTickets;
     this.funds += totalTickets - this.voyagePortFees;
@@ -2530,7 +2593,7 @@ export class GameSim {
     this.scheduleLegEvents(routePorts[0]?.chaosRating ?? 1);
     this.pushLog(
       this.isPerpetualVoyage
-        ? `ENDLESS CASINO CRUISE #${this.voyageNumber} departed with ${this.passengers} trapped guests! Hit Return to Dock whenever you're ready to cash out.`
+        ? `ENDLESS CASINO CRUISE #${this.voyageNumber} departed with ${this.passengers} trapped guests! Fares and port fees settle each cycle — hit Return to Dock to cash out.`
         : `Voyage #${this.voyageNumber} (${lengthDef.shortLabel}) departed with ${this.passengers} guests → ${routePorts.map((p) => p.name).join(' → ')}! (+$${totalTickets} fares, -$${this.voyagePortFees} fees)`,
       'good'
     );
@@ -2543,9 +2606,10 @@ export class GameSim {
     let weighted = 0;
     let totalCap = 0;
     for (const r of this.rooms) {
-      const cap = ROOM_CATALOG[r.typeId].capacity;
+      const def = ROOM_CATALOG[r.typeId];
+      const cap = def.capacity;
       if (cap <= 0) continue;
-      const baseFare = r.typeId === 'deluxe_cabin' ? 850 : r.typeId === 'cabin' ? 400 : 300;
+      const baseFare = def.baseFare ?? 180;
       const viewMult = 1 + (envMap[r.id]?.fareViewBonusPct ?? 0) / 100;
       const sizeFit = getCabinSizeFit(r);
       const sizeMult = sizeFit?.fareMult ?? 1;
@@ -2636,6 +2700,7 @@ export class GameSim {
     if (this.legElapsedSec >= legDuration) {
       if (this.isPerpetualVoyage) {
         this.settleLegCosts(currentPort.name);
+        this.settlePerpetualPortCycle(currentPort);
         this.cruiseDay += 1;
         this.legElapsedSec = 0;
         // Cycle every port of call — not home→first only.
@@ -2733,7 +2798,7 @@ export class GameSim {
     }
 
     if (!changed) return;
-    const wagePerSecond = cleaners.reduce((sum, member) => sum + member.wagePerLeg / 120, 0);
+    const wagePerSecond = cleaners.reduce((sum, member) => sum + member.wagePerDay / 120, 0);
     this.funds = Math.max(0, this.funds - wagePerSecond * dt);
     this.drydockTickAccumSec += dt;
     if (this.drydockTickAccumSec >= 0.5) {
@@ -2776,14 +2841,9 @@ export class GameSim {
     }
 
     // Staff servicing (Manual Hands-On +30% vs Smart Manager Auto vs Idle)
-    this.tipAccumSec += dt;
-    const shouldRollTip = this.tipAccumSec >= 4.5;
-    if (shouldRollTip) this.tipAccumSec = 0;
-
     for (const member of this.staff) {
       let target: RoomInstance | undefined;
       let efficiency = 1.0;
-      let isManual = false;
       const assignedIds = getAssignedRoomIds(member);
 
       if (
@@ -2796,11 +2856,9 @@ export class GameSim {
           .filter((r): r is RoomInstance => Boolean(r));
         target = this.pickStickyDirtTarget(covered, member.activeRoomId);
         efficiency = 1.3;
-        isManual = true;
       } else if (assignedIds.length > 0) {
         target = this.rooms.find((r) => r.id === assignedIds[0]);
         efficiency = 1.3;
-        isManual = true;
       } else {
         // Voyage-locked auto station — no per-tick retarget thrash.
         const lockedId = this.voyageDispatchLock.get(member.id);
@@ -2889,18 +2947,23 @@ export class GameSim {
         }
       }
 
-      // Hands-On Micro Perk: periodic VIP tip roll!
-      if (isManual && shouldRollTip && Math.random() < 0.45) {
-        const tip = Math.round(18 + this.getStars() * 11 + Math.random() * 18);
-        this.funds += tip;
-        this.voyageMicroTips += tip;
-        member.tipsEarned += tip;
-        this.pushLog(`Hands-On Tip! ${member.name} earned +$${tip} in Room ${target.code}.`, 'good');
-      }
     }
 
-    // Onboard room revenue: scales by BOTH cell footprint AND real staffing coverage (CLOSED rooms earn $0!)
+    // Onboard room revenue: one shared demand pool per category, then a single
+    // staffing multiplier. Manual stations add revenue-linked tips on top.
     const staffing = this.computeRoomStaffingMap();
+    const categoryCapacity: Record<string, number> = {};
+    for (const room of this.rooms) {
+      const def = ROOM_CATALOG[room.typeId];
+      const staffMult = staffing[room.id]?.multiplier ?? 1;
+      if (def.countMode !== 'per_cell' || def.servePerCell <= 0 || room.broken || staffMult <= 0) {
+        continue;
+      }
+      categoryCapacity[def.category] =
+        (categoryCapacity[def.category] ?? 0) + room.cells.length * def.servePerCell;
+    }
+    const tipRate = 0.08 + this.getStars() * 0.012;
+
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
       if (def.spendPerGuest <= 0 || room.broken) continue;
@@ -2909,9 +2972,14 @@ export class GameSim {
       const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
       const sizeFit = getCabinSizeFit(room);
       const sizeSpendMult = this.passengers > 0 ? (sizeFit?.spendMult ?? 1) : 1;
+      const totalCatCap = categoryCapacity[def.category] ?? 0;
+      const shareRatio =
+        def.countMode === 'per_cell' && totalCatCap > 0
+          ? Math.min(1, this.passengers / totalCatCap)
+          : 0;
       const servedGuests =
         def.countMode === 'per_cell'
-          ? Math.min(this.passengers, Math.round(room.cells.length * def.servePerCell * staffMult))
+          ? room.cells.length * def.servePerCell * shareRatio
           : Math.min(this.passengers, def.capacity);
       const rev =
         (def.spendPerGuest *
@@ -2919,11 +2987,21 @@ export class GameSim {
           portSpendMult *
           cleanFactor *
           sizeSpendMult *
-          Math.min(1.45, Math.max(0.35, staffMult)) *
+          Math.min(1.45, Math.max(0, staffMult)) *
           dt) /
         26;
       this.funds += rev;
       this.voyageOnboardRev += rev;
+
+      // Revenue-linked Hands-On tip: 8% + 1.2% per star, only for manually
+      // staffed rooms. No more flat timer printing money from empty rooms.
+      const manualMember = this.staff.find((member) => isStaffAssignedToRoom(member, room.id));
+      if (manualMember) {
+        const tip = rev * tipRate;
+        this.funds += tip;
+        this.voyageMicroTips += tip;
+        manualMember.tipsEarned += tip;
+      }
     }
   }
 
@@ -3162,12 +3240,21 @@ export class GameSim {
 
   private settleLegCosts(portName: string): void {
     const flag = FLAG_CATALOG[this.activeFlag];
-    const roomUpkeep = this.rooms.reduce((s, r) => s + ROOM_CATALOG[r.typeId].upkeepPerLeg, 0);
+    const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
+    const legDays =
+      this.isPerpetualVoyage || lengthDef.days === null
+        ? 1
+        : lengthDef.days / Math.max(1, this.selectedRoute.length);
+    const roomUpkeep = Math.round(
+      this.rooms.reduce((s, r) => s + ROOM_CATALOG[r.typeId].upkeepPerDay, 0) * legDays
+    );
     const staffWages = Math.round(
-      this.staff.reduce((s, st) => s + st.wagePerLeg, 0) * flag.wageMultiplier
+      this.staff.reduce((s, st) => s + st.wagePerDay, 0) * flag.wageMultiplier * legDays
     );
     const loanPay =
-      this.debtBalance > 0 ? Math.min(this.debtBalance, this.debtPaymentPerLeg) : 0;
+      this.debtBalance > 0
+        ? Math.min(this.debtBalance, Math.round(this.debtPaymentPerDay * legDays))
+        : 0;
     this.voyageRoomUpkeep += roomUpkeep;
     this.voyageStaffWages += staffWages;
     this.voyageLoanPayments += loanPay;
@@ -3175,7 +3262,7 @@ export class GameSim {
     if (loanPay > 0) {
       this.debtBalance = Math.max(0, this.debtBalance - loanPay);
       if (this.debtBalance === 0) {
-        this.debtPaymentPerLeg = 0;
+        this.debtPaymentPerDay = 0;
         this.pushLog('Final loan payment cleared! Your cruise line is debt-free!', 'good');
       }
     }
@@ -3189,10 +3276,31 @@ export class GameSim {
     );
   }
 
+  /** Perpetual cruises bill one discounted fare + port fee per completed cycle. */
+  private settlePerpetualPortCycle(port: PortDef): void {
+    const flag = FLAG_CATALOG[this.activeFlag];
+    const lengthDef = CRUISE_LENGTHS.perpetual;
+    const tickets = Math.round(
+      this.passengers *
+        this.computeAverageCabinFare() *
+        port.ticketMultiplier *
+        lengthDef.fareMultiplier
+    );
+    const fees = Math.round(port.portFee * flag.portFeeMultiplier);
+    this.voyageTicketRev += tickets;
+    this.voyagePortFees += fees;
+    this.funds += tickets - fees;
+    this.pushLog(
+      `Port cycle at ${port.name}: +$${tickets} fares, -$${fees} fees.`,
+      'info'
+    );
+  }
+
   private finishVoyage(returnedEarly = false): void {
     this.phase = 'docked';
     this.activeEvent = null;
     this.voyageDispatchLock.clear();
+    this.sailedVoyages += 1;
 
     const avgHappiness =
       this.voyageStatSamples > 0
@@ -3211,10 +3319,27 @@ export class GameSim {
         ? Math.round(this.voyageHealthSum / this.voyageStatSamples)
         : Math.round(this.stats.health);
 
+    // Emergency Port Lien: keeps the player afloat but adds debt and costs reputation.
+    if (this.funds < 500) {
+      const bailout = 1500;
+      this.funds += bailout;
+      this.debtBalance += 2000;
+      this.debtPaymentPerDay += Math.max(120, Math.round(2000 * 0.14));
+      this.reputation = Math.max(0, this.reputation - 5);
+      this.pushLog(
+        `Emergency Port Lien: +$${bailout.toLocaleString()} cash, +$2,000 debt, -5 reputation.`,
+        'warn'
+      );
+    }
+
     const earlyPenalty = returnedEarly ? -4 : 0;
     const perpetualBonus = this.isPerpetualVoyage ? Math.min(18, this.cruiseDay * 2) : 0;
+    const days = CRUISE_LENGTHS[this.selectedCruiseLength].days;
+    const lengthScale = days === null ? 1 : Math.min(1, days / 3);
     const repFromVibe = Math.round(
-      (avgHappiness - 52) * 0.28 + (avgHealth - 55) * 0.2 + 7 + earlyPenalty + perpetualBonus
+      ((avgHappiness - 52) * 0.28 + (avgHealth - 55) * 0.2 + 7) * lengthScale +
+        earlyPenalty +
+        perpetualBonus
     );
     const prevStars = this.getStars();
     const prevTier = this.getProgressionTier();
@@ -3265,13 +3390,6 @@ export class GameSim {
         loanPayments
     );
 
-    // Rescue bailout if player goes deep negative so jam playtesters never hard-lock
-    if (this.funds < 500) {
-      const bailout = 1500;
-      this.funds += bailout;
-      this.pushLog(`Emergency Maritime Grant (+$${bailout.toLocaleString()}) kept you afloat!`, 'warn');
-    }
-
     const vesselAssetValue = this.getOwnedShips().reduce((sum, ship) => sum + VESSEL_CLASSES[ship.vesselClassId].tradeInValue, 0);
     const roomsAssetValue = this.getOwnedShips().reduce((sum, ship) => sum + ship.rooms.reduce((s, r) => s + Math.round(ROOM_CATALOG[r.typeId].cost * 0.5), 0), 0);
     const cashAfter = Math.round(this.funds);
@@ -3279,8 +3397,9 @@ export class GameSim {
     const netWorth = Math.round(cashAfter + vesselAssetValue + roomsAssetValue - debtAfter);
 
     const score = (netProfit > 0 ? 30 : 0) + Math.min(30, Math.max(0, netProfit / 50)) + avgHappiness * 0.25 + avgHealth * 0.15;
+    const profitMargin = grossRevenue > 0 ? netProfit / grossRevenue : 0;
     const grade: 'S' | 'A' | 'B' | 'C' | 'D' =
-      score >= 82 && netProfit >= 1200
+      score >= 90 && profitMargin >= 0.28 && avgHappiness >= 85 && avgHealth >= 85
         ? 'S'
         : score >= 68 && netProfit > 0
           ? 'A'
@@ -3334,7 +3453,7 @@ export class GameSim {
     if (noisyCabin) {
       diagnosis.push(`🔊 Cabin ${noisyCabin.code} suffered ${envMap[noisyCabin.id].noiseDb} dB noise — build sound-blocking walls or check the 🔊 Noise overlay!`);
     } else if (oceanCabins > 0) {
-      diagnosis.push(`🌊 ${oceanCabins} Ocean View cabin(s) earned +25%+ bonus fares on exterior hull windows!`);
+      diagnosis.push(`🌊 ${oceanCabins} Ocean View cabin(s) earned +15%..+35% bonus fares on exterior hull windows!`);
     }
     if (this.staff.length > 0 && microTips === 0) {
       diagnosis.push('💡 Tip: Click any room and station a crew member there for +30% speed & VIP cash tips!');

@@ -65,10 +65,9 @@ test('parks cannot extend; fixed-footprint rotation and copying survive reload a
   const saved = structuredClone(sim.exportSaveData()), restored = simulation();
   restored.importSaveData(JSON.parse(JSON.stringify(saved)));
   expect(restored.getSnapshot().rooms).toEqual(sim.getSnapshot().rooms);
-  for (const result of [sim.stampVesselDeck(), sim.applyRefit('deck_2')]) {
-    expect(result).toEqual({ ok: false, message: 'Remove Waterslide Park before adding a deck; its launch tower needs open sky.' });
-    expect(sim.exportSaveData()).toEqual(saved);
-  }
+  const blocked = sim.stampVesselDeck();
+  expect(blocked).toEqual({ ok: false, message: 'Remove Waterslide Park before adding a deck; its launch tower needs open sky.' });
+  expect(sim.exportSaveData()).toEqual(saved);
   expect(added).toBe(0);
   expect(sim.removeRoom(1, 1, 0).ok).toBe(true);
   expect(sim.removeRoom(7, 1, 0).ok).toBe(true);

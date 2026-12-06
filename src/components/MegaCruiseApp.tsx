@@ -215,7 +215,7 @@ export function MegaCruiseApp() {
         </div>
         <div className="overlay-bar" id="overlay-bar">
           <button type="button" className="ov-btn active" data-overlay="normal" aria-label="Standard view" title="Standard View"><HudIcon name="eye" /></button>
-          <button type="button" className="ov-btn" data-overlay="view" aria-label="Ocean view overlay" title="Ocean View & Prestige (+25% Cabin Fare on hull edges!)"><HudIcon name="layers" /></button>
+          <button type="button" className="ov-btn" data-overlay="view" aria-label="Ocean view overlay" title="Ocean View & Prestige (+15%..+35% Cabin Fare on hull edges!)"><HudIcon name="layers" /></button>
           <button type="button" className="ov-btn" data-overlay="noise" aria-label="Noise overlay" title="Noise (dB) — walls block noise from Casinos/Theaters!"><HudIcon name="sound" /></button>
           <button type="button" className="ov-btn" data-overlay="hygiene" aria-label="Hygiene overlay" title="Hygiene & Smell — walls block toilet & galley odor!"><HudIcon name="hygiene" /></button>
           <button type="button" className="ov-btn" data-overlay="flow" aria-label="Hallway flow overlay" title="Hallway Flow & Crew Health"><HudIcon name="flow" /></button>

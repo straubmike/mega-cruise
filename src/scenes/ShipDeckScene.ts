@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { RoomType } from '@/config/rooms';
 import { DeckManager, GridRect, SavedWallSegment, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
-import { isCrewCabinTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
+import { isRoomTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { OverlayMode, PlacementRotation, RoomTypeId } from '@/sim/types';
+import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
 import { ShipRenderer, HighlightCell, PlacementPreview } from '@/systems/ShipRenderer';
@@ -90,7 +90,9 @@ export class ShipDeckScene {
       },
       onAddDeck: () => {
         const newZ = this.deckManager.addDeck();
+        this.agents.resetAgents();
         this.deckManager.setActiveDeck(newZ);
+        this.centerGrid();
         this.updateActiveDeck();
         this.clearSelectionHover();
         this.redraw();
@@ -498,6 +500,21 @@ export class ShipDeckScene {
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
       this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1);
       this.sim.importSaveData(parsed.sim);
+      // Leviathan (and similar) saves may remap hullWidth; grow the shared footprint and berthed layouts.
+      const restoredWidth = this.sim.getSnapshot().hullWidth;
+      if (restoredWidth !== w) this.deckManager.resizeFootprint(restoredWidth, h);
+      const savedShips = Array.isArray(parsed.sim.inactiveShips) ? parsed.sim.inactiveShips as OwnedShip[] : [];
+      for (const ship of this.sim.getOwnedShips()) {
+        const previous = savedShips.find(saved => saved?.id === ship.id);
+        const layout = this.shipLayouts.get(ship.id);
+        if (!previous || !layout || previous.hullWidth === ship.hullWidth) continue;
+        const deck = new DeckManager(previous.hullWidth, ship.hullHeight, ship.deckCount);
+        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false);
+        deck.resizeFootprint(ship.hullWidth, ship.hullHeight);
+        layout.walls = deck.exportAllWalls();
+        layout.doors = deck.exportAllDoors();
+        layout.stairs = deck.exportAllStairs();
+      }
     } catch {
       // Ignore corrupt save and start fresh
     } finally {
@@ -714,7 +731,7 @@ export class ShipDeckScene {
       let invalid = rect.x1 >= this.deckManager.getWidth() || rect.y1 >= this.deckManager.getHeight()
         || this.deckManager.hasInteriorWallInRect(rect, z);
       const count = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
-      invalid ||= isCrewCabinTooSmall(this.buildRoomType, count);
+      invalid ||= isRoomTooSmall(this.buildRoomType, count);
       const isHallway = this.buildRoomType === 'hallway';
       let placeableCount = 0;
       for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
@@ -901,10 +918,10 @@ export class ShipDeckScene {
         return;
       }
       const cellCount = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
-      if (isCrewCabinTooSmall(this.buildRoomType, cellCount)) {
+      if (isRoomTooSmall(this.buildRoomType, cellCount)) {
         const min = ROOM_CATALOG[this.buildRoomType].minCells;
         this.hud.showToast(
-          `Crew Cabin needs at least ${min} cells — drag a larger zone (1×1 blocked).`,
+          `${ROOM_CATALOG[this.buildRoomType].name} requires at least ${min} cells.`,
           'err'
         );
         this.zoneDragStart = null;
