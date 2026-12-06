@@ -1147,12 +1147,13 @@ export class GameSim {
       if (!fixed) continue;
       const w = (room.rotation ?? 0) % 2 ? fixed.height : fixed.width;
       const h = (room.rotation ?? 0) % 2 ? fixed.width : fixed.height;
-      const deckW = deckWidth(width, decks, room.z);
+      // Shared X/Y footprint: every deck uses the same width.
+      const deckW = width;
       const x = Math.max(0, Math.min(deckW - w, Math.min(...room.cells.map(c => c.x))));
       const y = Math.max(0, Math.min(height - h, Math.min(...room.cells.map(c => c.y))));
       const cells = Array.from({ length: w * h }, (_, i) => ({ x: x + i % w, y: y + Math.floor(i / w) }));
       const blocked = w > deckW || h > height || room.z !== decks - 1 || cells.some(c =>
-        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === Math.floor((width + decks - 1) / 2) && c.y === 0) ||
+        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === Math.floor(width / 2) && c.y === 0) ||
         result.some(other => other.id !== room.id && other.z === room.z && other.cells.some(p => p.x === c.x && p.y === c.y))) ||
         (active && this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + w - 1, y + h - 1, room.z));
       if (blocked) {

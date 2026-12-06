@@ -290,7 +290,7 @@ export class ShipAgents {
         }
         if (destination) {
           p.wanderLeft = PASSENGER_ROOM_WANDER_MIN;
-          this.setAgentPathToRoomCell(p, destination, deckWidth(snap.hullWidth, snap.deckCount, p.z), height, findPath);
+          this.setAgentPathToRoomCell(p, destination, snap.hullWidth, height, findPath);
         } else { p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 1; }
         continue;
       }
@@ -821,7 +821,7 @@ function isPoolCell(snap: SimSnapshot, x: number, y: number, z: number): boolean
 }
 
 function poolEdgeCells(pool: RoomInstance, snap: SimSnapshot): { x: number; y: number }[] {
-  const blocked = parkPathBlockers(snap.rooms, true).get(pool.z), width = deckWidth(snap.hullWidth, snap.deckCount, pool.z);
+  const blocked = parkPathBlockers(snap.rooms, true).get(pool.z), width = snap.hullWidth;
   const cells = new Map<string, { x: number; y: number }>();
   for (const cell of pool.cells) for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
     const x = cell.x + dx, y = cell.y + dy, key = `${x},${y}`;
@@ -833,7 +833,7 @@ function poolEdgeCells(pool: RoomInstance, snap: SimSnapshot): { x: number; y: n
 function nearestDryCell(snap: SimSnapshot, fromX: number, fromY: number, z: number): { x: number; y: number } | undefined {
   const blocked = parkPathBlockers(snap.rooms, true).get(z);
   let best: { x: number; y: number } | undefined, distance = Infinity;
-  for (let x = 0; x < deckWidth(snap.hullWidth, snap.deckCount, z); x++) for (let y = 0; y < snap.hullHeight; y++) {
+  for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
     const score = Math.hypot(x - fromX, y - fromY);
     if (!blocked?.has(`${x},${y}`) && score < distance) { best = { x, y }; distance = score; }
   }
@@ -872,7 +872,7 @@ function accessCellForDeck(
     const park = parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y));
     const gate = park ? parkEntryCell(park) : gw;
     let best = { x: gw.x, y: gw.y, z }, distance = Infinity;
-    for (let x = 0; x < deckWidth(snap.hullWidth, snap.deckCount, z); x++) for (let y = 0; y < snap.hullHeight; y++) {
+    for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
       const score = Math.abs(x - gate.x) + Math.abs(y - gate.y);
       if (!occupied.has(`${x},${y}`) && score < distance) { best = { x, y, z }; distance = score; }
     }
