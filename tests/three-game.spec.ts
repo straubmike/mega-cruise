@@ -834,6 +834,91 @@ test('box copy and paste retain complete room footprints, bulkheads, and doors',
   expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 3, edge: 0, z: 0 }]));
 });
 
+test('R rotates the selected room, updates its model, and saves without changing the camera or copied room', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const scope = window as ProbedWindow;
+    const hook = new EventTarget();
+    hook.addEventListener('observe', event => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function (scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__shipProbe = { scene, camera };
+        render.call(this, scene, camera);
+      };
+    });
+    scope.__THREE_DEVTOOLS__ = hook;
+  });
+  const initial = starterSave();
+  initial.sim.rooms[0].cells[1].rotation = 3;
+  initial.walls = [{ x: 0, y: 1, z: 0, edge: 0 }];
+  initial.doors = [{ x: 1, y: 1, z: 0, edge: 0 }];
+  await seed(page, initial);
+  await page.goto('/');
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  const geometry = () => page.evaluate(() => {
+    const { scene, camera } = (window as ProbedWindow).__shipProbe!;
+    const checksums: number[] = [];
+    scene.getObjectByName('ship-rooms')!.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || !(mesh.material as THREE.Material).name.startsWith('cabin/')) return;
+      const values = mesh.geometry.getAttribute('position').array;
+      let checksum = 0;
+      for (let i = 0; i < values.length; i++) checksum += Math.round(values[i] * 10000) * (i % 61 + 1);
+      checksums.push(checksum);
+    });
+    return { checksums, camera: camera.matrixWorld.toArray(), projection: camera.projectionMatrix.toArray() };
+  });
+  const before = await geometry();
+  expect(before.checksums.length).toBeGreaterThan(0);
+  // Selecting any tile of a zone rotates that zone, even while hovering another room.
+  const selected = project(page, 1, 2);
+  await page.mouse.click(selected.x, selected.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  const other = project(page, 4, 1);
+  await page.mouse.move(other.x, other.y);
+  await page.keyboard.press('r');
+  await expect.poll(async () => (await saved(page))?.sim.rooms[0].rotation).toBe(1);
+  await expect(page.locator('#room-inspector')).toContainText('R: rotate · 90°');
+  const once = (await saved(page))!;
+  expect(once.sim.rooms[0].cells[1].rotation).toBe(0);
+  expect(once.sim.rooms[0].cells.map(({ x, y }) => ({ x, y }))).toEqual(initial.sim.rooms[0].cells.map(({ x, y }) => ({ x, y })));
+  expect(once.sim.rooms.slice(1)).toEqual(initial.sim.rooms.slice(1));
+  expect(once.sim.funds).toBe(initial.sim.funds);
+  expect(once.walls).toEqual(initial.walls);
+  expect(once.doors).toEqual(initial.doors);
+  const after = await geometry();
+  expect(after.checksums).not.toEqual(before.checksums);
+  expect(after.camera).toEqual(before.camera);
+  expect(after.projection).toEqual(before.projection);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('r');
+  await expect.poll(async () => (await saved(page))?.sim.rooms[0].rotation).toBe(0);
+  expect((await geometry()).checksums).toEqual(before.checksums);
+  await page.locator('#dock-tool-copy').click();
+  await drag(page, project(page, 0, 1), project(page, 1, 2));
+  await expect(page.locator('#hud-toast')).toContainText('Copied');
+  await page.mouse.click(selected.x, selected.y);
+  const empty = project(page, 6, 3);
+  await page.mouse.move(empty.x, empty.y);
+  await page.keyboard.press('r');
+  await expect.poll(async () => (await saved(page))?.sim.rooms[0].rotation).toBe(1);
+  await page.keyboard.press('Control+v');
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(5);
+  expect((await saved(page))?.sim.rooms.find(room => room.x === 6 && room.y === 3)?.rotation).toBe(0);
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))?.sim.rooms[0].rotation).toBe(1);
+  expect((await saved(page))?.sim.rooms[0].cells[1].rotation).toBe(0);
+  await page.mouse.click(selected.x, selected.y);
+  await page.locator('#btn-sail').click();
+  await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
+  await page.keyboard.press('r');
+  expect((await saved(page))?.sim.rooms[0].rotation).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 test('R rotates new furniture without resetting the camera and saves its orientation', async ({ page }) => {
   await seed(page, starterSave());
   await page.goto('/');

@@ -5,6 +5,7 @@ import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { DeckMaterials } from '@/systems/DeckMaterials';
 import { RoomModels } from '@/systems/RoomModels';
+import { CABIN_PALETTES, isCabinType } from '@/systems/CabinMaterials';
 import { DECK_PLATE_THICKNESS, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { PanelEnds, slantedPanelEnds, WallPanels } from '@/systems/WallPanels';
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
@@ -12,6 +13,7 @@ import { bowLength, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from
 import { buildSternBridge } from '@/systems/SternBridge';
 import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
 import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
+import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
 
 export type EdgeCell = WallSegment;
 export interface HighlightCell { x: number; y: number; color: number }
@@ -42,6 +44,8 @@ export class ShipRenderer {
   private elevation = deckElevation(0);
   private forwardOffset = 0;
   private activeGlazing: EdgeCell[] = [];
+  private activeRooms: RoomInstance[] = [];
+  private activeDeck = 0;
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.materials = new DeckMaterials(assets);
@@ -85,6 +89,8 @@ export class ShipRenderer {
 
   redrawRooms(deck: DeckManager, snap: SimSnapshot): void {
     this.elevation = deckElevation(deck.getActiveDeck());
+    this.activeRooms = snap.rooms;
+    this.activeDeck = deck.getActiveDeck();
     const rooms = snap.rooms.filter((room) => room.z <= deck.getActiveDeck());
     const signature = `${this.elevation}|` + rooms.map((r) => `${r.id}:${r.z}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y},${c.rotation ?? ''}`).join('/')}`).join(';');
     if (signature === this.roomSignature) return;
@@ -107,23 +113,38 @@ export class ShipRenderer {
       if (!floor) tiles.set(key, floor = { parent, type: room.typeId, cells: [] });
       floor.cells.push(...room.cells);
       const cells = new Set(room.cells.map((cell) => `${cell.x},${cell.y}`));
+      if (room.typeId === 'waterslide') this.models.buildWaterslide(parent, room.cells, room.rotation ?? 0, Boolean(parkPoolConnection(room, rooms)));
+      const cabinType = isCabinType(room.typeId) ? room.typeId : null;
       room.cells.forEach((cell, index) => {
+        if (room.typeId === 'swimming_pool') return;
         for (const [dx, dy, edge] of [[0, -1, 0], [1, 0, 1], [0, 1, 2], [-1, 0, 3]]) {
           if (!cells.has(`${cell.x + dx},${cell.y + dy}`)) {
             const x = cell.x + dx * 0.48;
             const z = cell.y + dy * 0.48;
             const horizontal = edge === 0 || edge === 2;
-            this.assets.box(parent!, x, 0.035, z, horizontal ? 0.99 : 0.035, 0.055,
-              horizontal ? 0.035 : 0.99, room.typeId === 'pool' ? 0xeee4c9 : ROOM_CATALOG[room.typeId].accentColor);
+            const trim = cabinType ? CABIN_PALETTES[cabinType].trim
+              : room.typeId === 'waterslide' ? 0x6aada8 : ROOM_CATALOG[room.typeId].accentColor;
+            const thickness = cabinType ? 0.022 : 0.035;
+            this.assets.box(parent!, x, 0.035, z, horizontal ? 0.99 : thickness, cabinType ? 0.03 : 0.055,
+              horizontal ? thickness : 0.99, trim, cabinType ? 0.3 : 0);
           }
         }
-        const isCabin = ROOM_CATALOG[room.typeId].category === 'cabin' || room.typeId === 'staff_cabin';
-        const showFurniture = room.typeId !== 'hallway' && (isCabin ? index === 0 : cell.rotation !== undefined || (room.typeId === 'pool' ? index % 4 === 0 : room.cells.length <= 2 || index % 2 === 0));
+        const showFurniture = room.typeId !== 'hallway' && room.typeId !== 'waterslide' && (cabinType ? index === 0 : room.typeId === 'pool' || room.typeId === 'changing_room' || cell.rotation !== undefined || room.cells.length <= 2 || index % 2 === 0);
         if (showFurniture) this.models.build(room.typeId, parent!, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0);
+        if (cabinType && index > 0 && index <= 2) {
+          this.models.buildCabinAnnex(cabinType, parent!, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0, index);
+        }
       });
     }
+    for (const [z, parent] of deckGroups) {
+      const poolCells = tiles.get(`${z}:swimming_pool`)?.cells;
+      if (!poolCells) continue;
+      const connections = rooms.filter(r => r.typeId === 'waterslide' && r.z === z)
+        .flatMap(r => { const connection = parkPoolConnection(r, rooms); return connection ? [connection] : []; });
+      this.models.buildPool(parent, poolCells, connections);
+    }
     this.assets.batch(this.rooms);
-    for (const { parent, type, cells } of tiles.values()) this.addTiles(parent, cells, this.materials.room(type), 0.018);
+    for (const { parent, type, cells } of tiles.values()) if (type !== 'swimming_pool') this.addTiles(parent, cells, this.materials.room(type), 0.018);
   }
 
   private addTiles(parent: THREE.Group, cells: { x: number; y: number }[], material: THREE.Material, y: number): void {
@@ -446,15 +467,33 @@ export class ShipRenderer {
     for (const segment of doors) this.wall(this.preview, segment, true, true, ghostColor, undefined, this.activeGlazing);
     if (placements.length) {
       const furniture = new THREE.Group();
+      const layouts: ParkRoomLayout[] = [...this.activeRooms,
+        ...placements.map(p => ({ ...p, z: this.activeDeck }))];
+      const connections = layouts.filter(r => r.typeId === 'waterslide' && r.z === this.activeDeck)
+        .flatMap(r => { const connection = parkPoolConnection(r, layouts); return connection ? [connection] : []; });
       for (const placement of placements) {
+        const type = placement.typeId;
         const cell = placement.cells[0];
-        if (cell) this.models.build(placement.typeId, furniture, cell.x, cell.y, cell.rotation ?? placement.rotation);
+        if (type === 'waterslide') this.models.buildWaterslide(furniture, placement.cells, placement.rotation,
+          Boolean(parkPoolConnection({ ...placement, z: this.activeDeck }, layouts)));
+        else if (type === 'swimming_pool') this.models.buildPool(furniture, placement.cells, connections);
+        else if (type === 'changing_room') placement.cells.forEach(c => this.models.build(type, furniture, c.x, c.y, c.rotation ?? placement.rotation));
+        else if (cell) this.models.build(type, furniture, cell.x, cell.y, cell.rotation ?? placement.rotation);
+        if (isCabinType(type)) placement.cells.slice(1, 3).forEach((annex, index) => {
+          this.models.buildCabinAnnex(type, furniture,
+            annex.x, annex.y, annex.rotation ?? placement.rotation, index + 1);
+        });
       }
       furniture.traverse((object) => {
         if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)) return;
         let ghost = this.ghostMaterials.get(object.material);
         if (!ghost) {
           ghost = object.material.clone();
+          if (object.material.userData.waterslideTime) {
+            ghost.userData.waterslideTime = object.material.userData.waterslideTime;
+            ghost.onBeforeCompile = object.material.onBeforeCompile;
+            ghost.customProgramCacheKey = object.material.customProgramCacheKey;
+          }
           ghost.transparent = true;
           ghost.opacity = 0.5;
           ghost.depthWrite = false;
@@ -463,7 +502,10 @@ export class ShipRenderer {
         object.material = ghost;
       });
       this.assets.batch(furniture);
-      furniture.traverse((object) => { object.castShadow = false; object.renderOrder = 6; });
+      furniture.traverse((object) => {
+        object.castShadow = false;
+        object.renderOrder = 6 + (object instanceof THREE.Mesh && !Array.isArray(object.material) ? object.material.userData.renderOrder ?? 0 : 0);
+      });
       this.preview.add(furniture);
     }
   }

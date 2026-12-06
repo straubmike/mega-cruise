@@ -24,7 +24,7 @@ export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
     id: 'party_ferry',
     name: 'Party Cruise Ship',
     tier: 2,
-    tagline: 'Mid-size 12×8 ship built for buffets, blackjack tables, Lido pools & up to 3 decks (60 guests).',
+    tagline: 'Mid-size 12×8 ship built for buffets, blackjack tables, pools & up to 3 decks (60 guests).',
     baseWidth: 12,
     baseHeight: 8,
     baseDecks: 2,

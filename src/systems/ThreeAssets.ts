@@ -12,12 +12,50 @@ export const deckElevation = (deck: number): number => 0.9 + deck * DECK_HEIGHT;
 
 /** Geometry and materials shared across a complete ship. */
 export class ThreeAssets {
+  /** One cosmetic clock for all cached materials, including previews and fleet ships. */
+  readonly visualTime = { value: 0 };
+
+  animate(dt: number): void { this.visualTime.value += dt; }
+
   readonly boxGeometry = new RoundedBoxGeometry(1, 1, 1, 2, 0.07);
   readonly cylinderGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
   readonly sphereGeometry = new THREE.SphereGeometry(0.5, 12, 8);
   readonly planeGeometry = new THREE.PlaneGeometry(1, 1);
   private materials = new Map<string, THREE.MeshStandardMaterial>();
   private textures: THREE.Texture[] = [];
+  private geometries = new Map<string, THREE.BufferGeometry>();
+
+  /** Named finishes and shapes share resources across rooms, previews and fleet ships. */
+  surface(key: string, create: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+    const name = `surface:${key}`;
+    let material = this.materials.get(name);
+    if (!material) {
+      material = create();
+      material.name = key;
+      this.materials.set(name, material);
+    }
+    return material;
+  }
+
+  geometry(key: string, create: () => THREE.BufferGeometry): THREE.BufferGeometry {
+    let geometry = this.geometries.get(key);
+    if (!geometry) this.geometries.set(key, geometry = create());
+    return geometry;
+  }
+
+  /** Surface data stays linear; only color artwork is tagged sRGB. */
+  dataTexture(data: Uint8Array, size: number, color = false): THREE.DataTexture {
+    const texture = new THREE.DataTexture(data, size, size);
+    texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    this.textures.push(texture);
+    return texture;
+  }
 
   material(color: THREE.ColorRepresentation, metalness = 0, roughness = 0.65): THREE.MeshStandardMaterial {
     const key = `${color}:${metalness}:${roughness}`;
@@ -63,6 +101,7 @@ export class ThreeAssets {
     const inverse = group.matrixWorld.clone().invert();
     group.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || Array.isArray(object.material)) return;
+      const keptAttributes = new Set(['position', 'normal', 'uv', ...(object.geometry.userData.batchAttributes ?? [])]);
       let geometry = object.geometry.clone();
       geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, object.matrixWorld));
       if (geometry.index) {
@@ -71,7 +110,8 @@ export class ThreeAssets {
         indexed.dispose();
       }
       for (const name of Object.keys(geometry.attributes)) {
-        if (!['position', 'normal', 'uv'].includes(name)) geometry.deleteAttribute(name);
+        // Shader-driven effects can explicitly retain their per-vertex animation data.
+        if (!keptAttributes.has(name)) geometry.deleteAttribute(name);
       }
       let list = byMaterial.get(object.material);
       if (!list) byMaterial.set(object.material, list = []);
@@ -86,7 +126,14 @@ export class ThreeAssets {
       const geometry = mergeGeometries(geometries);
       geometries.forEach((item) => item.dispose());
       if (!geometry) continue;
+      const customAttributes = Object.keys(geometry.attributes).filter(name => !['position', 'normal', 'uv'].includes(name));
+      if (customAttributes.length) geometry.userData.batchAttributes = customAttributes;
+      if (material.userData.maxVertexDisplacement) {
+        geometry.computeBoundingSphere();
+        geometry.boundingSphere!.radius += material.userData.maxVertexDisplacement;
+      }
       const mesh = new THREE.Mesh(geometry, material);
+      mesh.renderOrder = material.userData.renderOrder ?? 0;
       mesh.castShadow = !material.transparent;
       mesh.receiveShadow = true;
       mesh.userData.ownedGeometry = true;
@@ -145,5 +192,6 @@ export class ThreeAssets {
     [this.boxGeometry, this.cylinderGeometry, this.sphereGeometry, this.planeGeometry].forEach((g) => g.dispose());
     this.materials.forEach((material) => material.dispose());
     this.textures.forEach((texture) => texture.dispose());
+    this.geometries.forEach((geometry) => geometry.dispose());
   }
 }

@@ -327,6 +327,8 @@ export class GameSim {
     this.voyageHistory = Array.isArray(raw.voyageHistory) ? (raw.voyageHistory as VoyageSummary[]) : [];
     this.passengers = 0;
     this.stats = { happiness: 78, hunger: 82, boredom: 76, health: 88, ...(raw.stats as PassengerStats | undefined) };
+    this.rooms = this.normalizeFixedAttractions(this.rooms, this.hullWidth, this.hullHeight, this.deckCount, true, this.staff);
+    for (const ship of this.inactiveShips.values()) ship.rooms = this.normalizeFixedAttractions(ship.rooms, ship.hullWidth, ship.hullHeight, ship.deckCount, false, ship.staff);
     this.activeEvent = null;
     this.lastSummary = null;
     this.syncTierUnlocks(false);
@@ -1106,6 +1108,71 @@ export class GameSim {
     return this.getProgressionTier() >= reqTier;
   }
 
+  /** Shared by construction, blueprint preflight and placement previews. */
+  getRoomPlacementError(typeId: RoomTypeId, cells: readonly { x: number; y: number }[], z: number, rotation: PlacementRotation = 0): string | null {
+    const def = ROOM_CATALOG[typeId];
+    if (def.topDeckOnly && z !== this.deckCount - 1) {
+      return `${def.name} can only be built on the top deck (Deck ${this.deckCount}).`;
+    }
+    if (def.fixedFootprint) {
+      const width = rotation % 2 ? def.fixedFootprint.height : def.fixedFootprint.width;
+      const height = rotation % 2 ? def.fixedFootprint.width : def.fixedFootprint.height;
+      const actualWidth = Math.max(...cells.map(c => c.x)) - Math.min(...cells.map(c => c.x)) + 1;
+      const actualHeight = Math.max(...cells.map(c => c.y)) - Math.min(...cells.map(c => c.y)) + 1;
+      if (actualWidth !== width || actualHeight !== height || cells.length !== width * height ||
+        new Set(cells.map(c => `${c.x},${c.y}`)).size !== width * height || cells.some(c => !Number.isInteger(c.x) || !Number.isInteger(c.y))) {
+        return `${def.name} has a fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height} footprint; it cannot be resized.`;
+      }
+    }
+    if (def.minFootprint) {
+      const width = Math.max(...cells.map(c => c.x)) - Math.min(...cells.map(c => c.x)) + 1;
+      const height = Math.max(...cells.map(c => c.y)) - Math.min(...cells.map(c => c.y)) + 1;
+      const { width: minWidth, height: minHeight } = def.minFootprint;
+      if (!cells.length || width < minWidth || height < minHeight || new Set(cells.map(c => `${c.x},${c.y}`)).size !== width * height) {
+        return `${def.name} needs a clear rectangle of at least ${minWidth} × ${minHeight} cells.`;
+      }
+    }
+    return null;
+  }
+
+  private getDeckAdditionError(): string | null {
+    const outdoor = this.rooms.find(room => ROOM_CATALOG[room.typeId].topDeckOnly);
+    return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; its launch tower needs open sky.` : null;
+  }
+
+  private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[]): RoomInstance[] {
+    let result = [...rooms];
+    for (const room of rooms) {
+      const def = ROOM_CATALOG[room.typeId], fixed = def.fixedFootprint;
+      if (!fixed) continue;
+      const w = (room.rotation ?? 0) % 2 ? fixed.height : fixed.width;
+      const h = (room.rotation ?? 0) % 2 ? fixed.width : fixed.height;
+      // Shared X/Y footprint: every deck uses the same width.
+      const deckW = width;
+      const x = Math.max(0, Math.min(deckW - w, Math.min(...room.cells.map(c => c.x))));
+      const y = Math.max(0, Math.min(height - h, Math.min(...room.cells.map(c => c.y))));
+      const cells = Array.from({ length: w * h }, (_, i) => ({ x: x + i % w, y: y + Math.floor(i / w) }));
+      const blocked = w > deckW || h > height || room.z !== decks - 1 || cells.some(c =>
+        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === Math.floor(width / 2) && c.y === 0) ||
+        result.some(other => other.id !== room.id && other.z === room.z && other.cells.some(p => p.x === c.x && p.y === c.y))) ||
+        (active && this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + w - 1, y + h - 1, room.z));
+      if (blocked) {
+        const refund = def.cost + Math.max(0, room.cells.length - 1) * def.costPerCell;
+        this.funds += refund; result = result.filter(r => r.id !== room.id);
+        for (const member of staff) {
+          member.assignedRoomIds = member.assignedRoomIds.filter(id => id !== room.id);
+          if (member.assignedRoomId === room.id) member.assignedRoomId = member.assignedRoomIds[0] ?? null;
+          if (member.activeRoomId === room.id) member.activeRoomId = null;
+        }
+        this.pushLog(`Refunded ${def.name} (${room.code}, $${refund.toLocaleString()}): its fixed 5 × 6 footprint needs clear top-deck space.`, 'info');
+      } else if (room.cells.length !== 30 || room.cells.some(c => !cells.some(p => p.x === c.x && p.y === c.y))) {
+        room.cells = cells; room.x = x; room.y = y;
+        this.pushLog(`Updated ${def.name} (${room.code}) to its fixed 5 × 6 footprint.`, 'info');
+      }
+    }
+    return result;
+  }
+
   isPortUnlocked(portId: string): boolean {
     const port = getPortById(portId);
     if (!port) return false;
@@ -1390,6 +1457,7 @@ export class GameSim {
     const originRoom = origin ? this.getRoomAt(origin.x, origin.y, z) : undefined;
     const extendTarget =
       originRoom && originRoom.typeId === typeId ? originRoom : undefined;
+    if (extendTarget && def.fixedFootprint) return { ok: false, message: `${def.name} cannot be resized. Place a separate park on empty floor.` };
 
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
@@ -1410,6 +1478,9 @@ export class GameSim {
     if (isHallway && cells.length === 0) {
       return { ok: false, message: this.accessBlockMessage(z, true) };
     }
+
+    const placementError = this.getRoomPlacementError(typeId, [...(extendTarget?.cells ?? []), ...cells], z, rotation);
+    if (placementError) return { ok: false, message: placementError };
 
     if (this.deckCallbacks.hasInteriorWallInRect?.(minX, minY, maxX, maxY, z)) {
       return {
@@ -1458,7 +1529,7 @@ export class GameSim {
     }
     // If service zone touches an existing zone of same type, expand that zone
     let adjacentSame: RoomInstance | undefined;
-    if (def.countMode === 'per_cell') {
+    if (def.countMode === 'per_cell' && !def.minFootprint && !def.fixedFootprint) {
       for (const c of cells) {
         adjacentSame = this.findAdjacentRoomOfType(typeId, c.x, c.y, z);
         if (adjacentSame) break;
@@ -1526,12 +1597,20 @@ export class GameSim {
     expandCabin = false,
     rotation: PlacementRotation = 0
   ): { ok: boolean; message?: string } {
+    const footprint = ROOM_CATALOG[typeId].fixedFootprint;
+    if (footprint) {
+      const width = rotation % 2 ? footprint.height : footprint.width;
+      const height = rotation % 2 ? footprint.width : footprint.height;
+      return this.placeZoneRect(typeId, x, y, x + width - 1, y + height - 1, z, false, undefined, rotation);
+    }
     if (z < 0 || z >= this.deckCount || x < 0 || y < 0 || x >= this.getDeckWidth(z) || y >= this.hullHeight) {
       return { ok: false, message: 'The room must fit entirely on the deck.' };
     }
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Return to Drydock before building rooms.' };
     }
+    const placementError = this.getRoomPlacementError(typeId, [{ x, y }], z);
+    if (placementError) return { ok: false, message: placementError };
     if (!this.isRoomUnlocked(typeId)) {
       const reqTier = ROOM_CATALOG[typeId].requiredTier ?? 2;
       const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
@@ -1621,6 +1700,8 @@ export class GameSim {
     if (cells.length === 0) {
       return { ok: false, message: 'Copied room has no cells.' };
     }
+    const placementError = this.getRoomPlacementError(typeId, cells, z, rotation);
+    if (placementError) return { ok: false, message: placementError };
     if (!this.isRoomUnlocked(typeId)) {
       const reqTier = ROOM_CATALOG[typeId].requiredTier ?? 2;
       const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
@@ -1686,6 +1767,33 @@ export class GameSim {
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true, roomId: room.id };
+  }
+
+  /** Turn the furnishings in an existing zone without rebuilding or charging for it. */
+  rotateRoom(roomId: string): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to rotate rooms.' };
+    const room = this.rooms.find((candidate) => candidate.id === roomId);
+    if (!room) return { ok: false, message: 'Room not found.' };
+    const fixed = ROOM_CATALOG[room.typeId].fixedFootprint;
+    if (fixed) {
+      const rotation = (((room.rotation ?? 0) + 1) % 4) as PlacementRotation;
+      const width = rotation % 2 ? fixed.height : fixed.width, height = rotation % 2 ? fixed.width : fixed.height;
+      const x = Math.min(...room.cells.map(c => c.x)), y = Math.min(...room.cells.map(c => c.y));
+      if (x + width > this.getDeckWidth(room.z) || y + height > this.hullHeight) return { ok: false, message: 'The rotated park must fit entirely on the deck.' };
+      const cells = Array.from({ length: width * height }, (_, i) => ({ x: x + i % width, y: y + Math.floor(i / width) }));
+      if (cells.some(c => this.isAccessReserved(c.x, c.y, room.z) || (this.getRoomAt(c.x, c.y, room.z)?.id ?? room.id) !== room.id))
+        return { ok: false, message: `Clear the full ${width} × ${height} footprint before rotating the park.` };
+      if (this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + width - 1, y + height - 1, room.z))
+        return { ok: false, message: 'The rotated park cannot contain interior walls.' };
+      room.cells = cells; room.x = x; room.y = y;
+    }
+    room.rotation = (((room.rotation ?? 0) + 1) % 4) as PlacementRotation;
+    for (const cell of room.cells) {
+      if (cell.rotation !== undefined) cell.rotation = ((cell.rotation + 1) % 4) as PlacementRotation;
+    }
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
   }
 
   private findAdjacentRoomOfType(
@@ -1886,6 +1994,10 @@ export class GameSim {
     }
     const refit = HULL_REFITS.find((r) => r.id === refitId);
     if (!refit) return { ok: false, message: 'Unknown refit.' };
+    if (refit.addDeck) {
+      const error = this.getDeckAdditionError();
+      if (error) return { ok: false, message: error };
+    }
     if (refit.requiresRefitId && !this.completedRefits.has(refit.requiresRefitId)) {
       return { ok: false, message: 'Complete the previous hull refit first.' };
     }
@@ -1940,6 +2052,8 @@ export class GameSim {
 
   stampVesselDeck(): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to stamp decks.' };
+    const error = this.getDeckAdditionError();
+    if (error) return { ok: false, message: error };
     const v = VESSEL_CLASSES[this.vesselClassId];
     if (this.deckCount >= v.maxDecks) {
       return {
