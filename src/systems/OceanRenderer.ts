@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SimSnapshot } from '@/sim/types';
+import { gangwayX } from '@/sim/DeckLayout';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { DrydockRenderer } from '@/systems/DrydockRenderer';
 import { bowLength, HULL_WATERLINE_Y } from '@/systems/ShipHull';
@@ -82,11 +83,12 @@ export class OceanRenderer {
     uniforms.uBowLength.value = bowLength(height);
     uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
     this.pier.visible = snap.phase === 'docked';
-    this.drydock.update(snap.phase === 'drydock', width, height, Math.floor(snap.hullWidth / 2), snap.fleet);
-    const signature = `${width},${height}`;
+    const entryX = gangwayX(snap.hullWidth, snap.deckCount);
+    this.drydock.update(snap.phase === 'drydock', width, height, entryX, snap.fleet);
+    const signature = `${width},${height},${entryX}`;
     if (signature !== this.signature) {
       this.signature = signature;
-      this.buildPier(snap.hullWidth);
+      this.buildPier(entryX);
     }
   }
 
@@ -138,10 +140,9 @@ export class OceanRenderer {
     this.timer = null;
   }
 
-  private buildPier(width: number): void {
+  private buildPier(x: number): void {
     const a = this.assets;
     a.clear(this.pier);
-    const x = Math.floor(width / 2);
     a.box(this.pier, x, 0.47, -4.0, 9, 0.35, 2.7, 0xa48c6b);
     for (let i = 0; i < 42; i++) a.box(this.pier, x - 4.38 + i * 0.214, 0.663, -4.0, 0.2, 0.04, 2.65, i % 3 ? 0xb6a17e : 0xa79471);
     for (const px of [x - 4, x - 2, x, x + 2, x + 4]) {

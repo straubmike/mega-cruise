@@ -1,5 +1,6 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
+import { deckWidth, gangwayX, savedSternBalconyRows, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, sternExtension, translateDeckRooms } from '@/sim/DeckLayout';
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
@@ -18,7 +19,7 @@ import {
 import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
-import { LOAN_OFFERS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { LOAN_OFFERS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import {
   getAssignedRoomIds,
@@ -237,6 +238,8 @@ export class GameSim {
   exportSaveData(): Record<string, unknown> {
     return {
       v: 1,
+      sternBalconyVersion: STERN_BALCONY_VERSION,
+      sternBalconyRows: STERN_BALCONY_ROWS,
       activeShipId: this.activeShipId,
       activeBerth: this.activeBerth,
       nextShipSeq: this.nextShipSeq,
@@ -294,6 +297,8 @@ export class GameSim {
           !Number.isInteger(ship.deckCount) || ship.deckCount < 1 ||
           !Array.isArray(ship.rooms) || !Array.isArray(ship.staff)) continue;
         this.inactiveShips.set(ship.id, structuredClone({ ...ship,
+          hullWidth: resolveSavedHullWidth(ship.vesselClassId, ship.hullWidth),
+          rooms: translateDeckRooms(ship.rooms, z => sternExtension(ship.deckCount, z, STERN_BALCONY_ROWS - savedSternBalconyRows(raw))),
           staff: ship.staff.map(normalizeStaffMember), completedRefits: ship.completedRefits ?? [],
         }));
         berths.add(ship.berth);
@@ -303,14 +308,15 @@ export class GameSim {
       ...[this.activeShipId, ...this.inactiveShips.keys()].map((id) => (Number(id.replace('ship-', '')) || 1) + 1));
     this.completedRefits = new Set((raw.completedRefits as string[]) ?? []);
     this.unlockedTech = new Set((raw.unlockedTech as TechId[]) ?? []);
-    this.hullWidth = Number(raw.hullWidth ?? 6);
+    this.hullWidth = resolveSavedHullWidth(this.vesselClassId, Number(raw.hullWidth ?? 6));
     this.hullHeight = Number(raw.hullHeight ?? 4);
     this.deckCount = Number(raw.deckCount ?? 1);
     this.completedMilestones = new Set((raw.completedMilestones as string[]) ?? []);
     this.unlockedAchievements = new Set((raw.unlockedAchievements as string[]) ?? []);
     this.totalLoansTaken = Number(raw.totalLoansTaken ?? 0);
     this.survivedOutbreak = Boolean(raw.survivedOutbreak);
-    this.rooms = Array.isArray(raw.rooms) ? (raw.rooms as RoomInstance[]) : [];
+    this.rooms = Array.isArray(raw.rooms) ? structuredClone(raw.rooms as RoomInstance[]) : [];
+    this.rooms = translateDeckRooms(this.rooms, z => sternExtension(this.deckCount, z, STERN_BALCONY_ROWS - savedSternBalconyRows(raw)));
     this.staff = Array.isArray(raw.staff)
       ? (raw.staff as StaffMember[]).map((s) => normalizeStaffMember(s))
       : [];
@@ -699,14 +705,13 @@ export class GameSim {
     return newlyUnlocked;
   }
 
-  getGangwayCell(): { x: number; y: number } {
-    return { x: Math.floor(this.hullWidth / 2), y: 0 };
+  getGangwayCell(z = 0): { x: number; y: number } {
+    return { x: gangwayX(this.hullWidth, this.deckCount, z), y: 0 };
   }
 
-  /** Shared X footprint for every deck (optional z kept for call-site compat). */
-  getDeckWidth(_z?: number): number {
-    void _z;
-    return this.hullWidth;
+  /** Every lower deck extends one additional row toward the stern. */
+  getDeckWidth(z = 0): number {
+    return deckWidth(this.hullWidth, this.deckCount, z);
   }
 
   getHallwayReport(): HallwayReport {
@@ -1147,13 +1152,12 @@ export class GameSim {
       if (!fixed) continue;
       const w = (room.rotation ?? 0) % 2 ? fixed.height : fixed.width;
       const h = (room.rotation ?? 0) % 2 ? fixed.width : fixed.height;
-      // Shared X/Y footprint: every deck uses the same width.
-      const deckW = width;
+      const deckW = deckWidth(width, decks, room.z);
       const x = Math.max(0, Math.min(deckW - w, Math.min(...room.cells.map(c => c.x))));
       const y = Math.max(0, Math.min(height - h, Math.min(...room.cells.map(c => c.y))));
       const cells = Array.from({ length: w * h }, (_, i) => ({ x: x + i % w, y: y + Math.floor(i / w) }));
       const blocked = w > deckW || h > height || room.z !== decks - 1 || cells.some(c =>
-        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === Math.floor(width / 2) && c.y === 0) ||
+        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === gangwayX(width, decks) && c.y === 0) ||
         result.some(other => other.id !== room.id && other.z === room.z && other.cells.some(p => p.x === c.x && p.y === c.y))) ||
         (active && this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + w - 1, y + h - 1, room.z));
       if (blocked) {
@@ -2041,7 +2045,8 @@ export class GameSim {
       return { ok: false, message: `Need $${widenCost.toLocaleString()} (take a Bank Loan if short!).` };
     }
     this.funds -= widenCost;
-    this.hullWidth = Math.min(v.maxWidth, this.hullWidth + 2);
+    const lengthGain = this.vesselClassId === 'mega_leviathan' ? 3 : 2;
+    this.hullWidth = Math.min(v.maxWidth, this.hullWidth + lengthGain);
     this.hullHeight = Math.min(v.maxHeight, this.hullHeight + 1);
     this.deckCallbacks.onResizeFootprint(this.hullWidth, this.hullHeight);
     this.pushLog(`Widened ${v.name} hull to ${this.hullWidth}×${this.hullHeight} (-$${widenCost}).`, 'good');
@@ -2066,9 +2071,10 @@ export class GameSim {
       return { ok: false, message: `Need $${deckCost.toLocaleString()} to stamp a new deck.` };
     }
     this.funds -= deckCost;
+    this.rooms = translateDeckRooms(this.rooms, () => STERN_BALCONY_ROWS);
     this.deckCount += 1;
     this.deckCallbacks.onAddDeck();
-    this.pushLog(`Added Deck ${this.deckCount} with an open shared footprint (-$${deckCost})!`, 'good');
+    this.pushLog(`Added Deck ${this.deckCount}; every lower deck gained one stern balcony row (-$${deckCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };

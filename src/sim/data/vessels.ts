@@ -62,11 +62,11 @@ export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
     id: 'mega_leviathan',
     name: 'Mega-Cruise Leviathan',
     tier: 4,
-    tagline: 'Towering 20×12 floating city built for 6 stacked decks and perpetual international-waters casinos.',
-    baseWidth: 20,
+    tagline: 'Towering 30×12 floating city built for 6 stacked decks and perpetual international-waters casinos.',
+    baseWidth: 30,
     baseHeight: 12,
     baseDecks: 4,
-    maxWidth: 22,
+    maxWidth: 33,
     maxHeight: 13,
     maxDecks: 6,
     maxCapacity: 240,
@@ -78,6 +78,11 @@ export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
     minVoyages: 4,
   },
 };
+
+/** Extend existing Leviathans without stretching or moving their authored rooms. */
+export function resolveSavedHullWidth(vessel: VesselClassId, width: number): number {
+  return vessel === 'mega_leviathan' && width >= 20 && width <= 22 ? Math.round(width * 1.5) : width;
+}
 
 export const VESSEL_ORDER: VesselClassId[] = [
   'coastal_bucket',
