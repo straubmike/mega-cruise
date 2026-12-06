@@ -15,7 +15,7 @@ const cabin: RoomInstance = {
   cleanliness: 65, broken: false,
 };
 const crew: StaffMember = {
-  id: 'staff-1', name: 'Carl', role: 'housekeeping', wagePerLeg: 40,
+  id: 'staff-1', name: 'Carl', role: 'housekeeping', wagePerDay: 40,
   assignedRoomId: cabin.id, assignedRoomIds: [cabin.id], activeRoomId: cabin.id, tipsEarned: 75,
 };
 

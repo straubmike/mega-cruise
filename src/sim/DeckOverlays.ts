@@ -187,9 +187,9 @@ export function computeDeckOverlayData(
     const avgNoise = count > 0 ? Math.round(noiseSum / count) : 10;
     const avgHygiene = count > 0 ? Math.round(hygSum / count) : 100;
     const hasOceanView = touchesHull;
-    // Ocean View grants +25% Cabin Fare (+10% per upper deck!)
+    // Ocean View grants +15% Cabin Fare (+10% per upper deck, capped +35%)
     const fareViewBonusPct =
-      def.category === 'cabin' && hasOceanView ? 25 + Math.min(20, z * 10) : 0;
+      def.category === 'cabin' && hasOceanView ? 15 + Math.min(20, z * 10) : 0;
     // Noisy cabins (exposed to >= 44 dB from nearby Casino/Theater/Pool) take comfort penalty!
     const isNoisy = def.category === 'cabin' && avgNoise >= 44;
     const isSmelly = def.category !== 'utility' && def.category !== 'hallway' && avgHygiene < 68;

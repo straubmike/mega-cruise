@@ -30,16 +30,16 @@
    - **Food evolves into specialized crew:** `Hotdog Shack` *(no culinary staff needed)* → `Seafood Buffet` *(unlocks **Busboys**)* → `Fine Dining Restaurant` *(unlocks **Executive Chefs & Waiters** + Michelin chaos events!)*.
    - **Gambling evolves:** `Slot Machines` → `Blackjack Tables` *(unlocks **Dealers**)*.
    - **Shows evolve:** `Show Lounge` *(magicians, comics, singers)* → `Grand Theater` *(Entertainer required; Bartender show-bar combo)*.
-   - **Drydock specialists:** **Builders** cut construction/refit prices by 8% each (24% cap); **Mechanics** repair broken service rooms in port or underway.
+   - **Drydock specialists:** **Builders** cut construction, upgrade, hull-widen, and deck-stamp prices by 8% each (24% cap); **Mechanics** repair broken service rooms in port or underway.
    - Every unlocked room, staff role, and port unlocks its own pool of absurd, news-inspired cruise events.
 3. **Two-Gear Staff Management (Smart Manager + Manual Micro Perks):**
    - **Early Unlock — Smart Manager (Chief Purser AI):** Auto-dispatches janitors, medics, and dealers to the highest-priority rooms so players can focus on building, voyages, and story events.
    - **Manual Micro Perk (*"Hands-On"*):** Players who *want* to micromanage can assign a specific staff member to a specific room (e.g., *Janitor Carl → Cabin 2B*) for **+30% efficiency**, faster crisis cleanup, and bonus passenger tips.
 4. **Discrete Voyage Loops (`Drydock → Sail → Dock`) + Cruise Endurance & Perpetual Casino Endgame:**
-   - **Drydock (Home Port):** Place/sell rooms, refit hull footprint/decks, unlock tech, hire/assign staff, pick your Cruise Length & Flag, and choose your Port(s) of Call.
+   - **Drydock (Home Port):** Place/sell rooms, widen the hull / stamp extra decks, unlock tech, hire/assign staff, pick your Cruise Length & Flag, and choose your Port(s) of Call.
    - **Pay to Upgrade Cruise Duration:** Start with quick 1-Day Coastal Loops (~30s), upgrade to 2-Day Weekend Runs (~1 min) and 4-Day Grand Voyages (~2.5 min), and finally unlock the **ENDGAME: Perpetual Casino Cruise (∞)** where guests stay permanently trapped in your floating international-waters casino until YOU click **⚓ Return to Dock**!
    - **Sail (Real-Time Cruise):** Watch funds and the 4 core passenger stats (**Happiness, Hunger, Boredom, Health**) tick as passengers use rooms, staff service/clean them, and chaotic events fire. Hit **⚓ Return to Dock** anytime to bail out early or cash out a Perpetual Casino run!
-   - **Dock (Debrief):** Tally ticket fares, onboard spend, micro tips, upkeep, wages, and fines; grow Star Rating / Reputation; unlock new ports, rooms, flags, and hull refits.
+   - **Dock (Debrief):** Tally ticket fares, onboard spend, micro tips, upkeep, wages, and fines; grow Star Rating / Reputation; unlock new ports, rooms, flags, and hull widen/deck stamp options.
 5. **Jam Compliance:**
    - Desktop browser game, mouse + keyboard controls, responsive window resizing via `ResizeObserver`, and locally generated Three.js geometry and materials.
 
@@ -73,7 +73,7 @@
 All gameplay simulation lives in pure TypeScript under `src/sim/`, independently of Three.js. Spatial rendering, walls, and pathfinding integrate through callbacks:
 
 - `src/sim/types.ts` — Shared immutable snapshot & data types (`RoomInstance`, `StaffMember`, `PortDef`, `EventDef`, `SimSnapshot`)
-- `src/sim/data/catalog.ts` — Room definitions, hull/deck refit tiers, tech unlocks (including Smart Manager & Dealers)
+- `src/sim/data/catalog.ts` — Room definitions, per-vessel hull widen/deck stamp costs, tech unlocks (including Smart Manager & Dealers)
 - `src/sim/data/ports.ts` — Port map coordinates, crowd modifiers, multi-leg route data
 - `src/sim/data/events.ts` — 20+ tag-gated & chain-linked chaotic cruise events
 - `src/sim/GameSim.ts` — Pure simulation engine (`tick(dt)`, drydock actions, voyage lifecycle, staff dispatch + manual perk, event director)

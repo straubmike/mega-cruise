@@ -91,7 +91,7 @@ export interface RoomEnvInfo {
   roomId: string;
   hasOceanView: boolean;
   oceanViewScore: number;
-  /** Extra % Cabin ticket fare earned from hull Ocean View (+25%..+45%). */
+  /** Extra % Cabin ticket fare earned from hull Ocean View (+15%..+35%). */
   fareViewBonusPct: number;
   /** Average Noise dB inside this room (44+ dB disturbs Passenger Cabins). */
   noiseDb: number;
@@ -166,7 +166,8 @@ export interface LoanOfferDef {
   name: string;
   principal: number;
   interestRate: number;
-  paymentPerLeg: number;
+  /** Fixed payment charged per day at sea (prorated across legs). */
+  paymentPerDay: number;
   minStars: number;
   description: string;
 }
@@ -200,6 +201,8 @@ export interface CruiseLengthDef {
   /** Real seconds per in-game day at 1x speed. */
   secondsPerDay: number;
   fareMultiplier: number;
+  /** Maximum ports of call this cruise length may chain. */
+  maxStops: number;
   unlockCost: number;
   minVoyages: number;
   minStars: number;
@@ -208,9 +211,7 @@ export interface CruiseLengthDef {
 
 export type TechId =
   | 'smart_manager'
-  | 'multi_port'
   | 'flag_locker'
-  | 'unlock_slots'
   | 'unlock_cabin'
   | 'unlock_buffet'
   | 'unlock_restaurant'
@@ -246,15 +247,23 @@ export interface RoomDef {
   cost: number;
   /** Additional cost per extra cell painted into an existing zone (per-cell rooms). */
   costPerCell: number;
-  upkeepPerLeg: number;
+  /** Operating upkeep charged per day at sea (prorated across legs). */
+  upkeepPerDay: number;
   color: number;
   accentColor: number;
   countMode: RoomCountMode;
   /** Fixed passenger berth capacity per room (for 'per_room' passenger cabins). */
   capacity: number;
+  /** Base ticket fare per berth for passenger cabins. */
+  baseFare?: number;
+  /**
+   * Soft guest draw per cell. Used by the ship-wide demand model to attract
+   * passengers beyond the berth baseline (RCT-style appeal).
+   */
+  appeal?: number;
   /**
    * If > 0, this room type provides crew housing.
-   * Actual bunks = max(1, floor(cells / 2)) — see `staffBunksForRoom`.
+   * Actual bunks = 1 per cell — see `staffBunksForRoom`.
    */
   staffCapacity: number;
   /** Guests served per cell of zone area (for 'per_cell' service zones). */
@@ -272,13 +281,13 @@ export interface RoomDef {
   boredomRelief: number;
   healthRelief: number;
   happinessBonus: number;
-  /** Base onboard spend generated per passenger per leg. */
+  /** Base onboard spend generated per passenger per day at sea. */
   spendPerGuest: number;
   /** How quickly cleanliness decays during sailing (0-100 scale per second). */
   messRate: number;
   /** SimTower Progression Tier (1..4) required to build or upgrade into this tier (1 = available Day 1). */
   requiredTier?: ProgressionTier;
-  /** Legacy/event tag link (auto-unlocked with requiredTier). */
+  /** Paid license required to build/upgrade into this room (buy in Unlocks). */
   requiredTech?: TechId;
   /** Optional next tier this dragged zone can be upgraded into in-place! */
   upgradesTo?: RoomTypeId;
@@ -328,7 +337,10 @@ export interface StaffMember {
   id: string;
   name: string;
   role: StaffRole;
-  wagePerLeg: number;
+  /** Wage charged per day at sea (prorated across legs). */
+  wagePerDay: number;
+  /** Legacy save field; normalized into `wagePerDay` on load. */
+  wagePerLeg?: number;
   /**
    * Primary manual station (single-room roles). Null = Auto / Unassigned.
    * Housekeeping / Janitor also mirror the first of `assignedRoomIds`.
@@ -347,18 +359,6 @@ export interface StaffMember {
 
 /** Cabin footprint fit vs ideal cell count (placement soft; sailing penalties when off). */
 export type CabinSizeFit = 'ideal' | 'off';
-
-export interface HullRefitDef {
-  id: string;
-  name: string;
-  description: string;
-  cost: number;
-  targetWidth?: number;
-  targetHeight?: number;
-  addDeck?: boolean;
-  requiresRefitId?: string;
-  minStars?: number;
-}
 
 export interface TechDef {
   id: TechId;
@@ -516,7 +516,7 @@ export interface SimSnapshot {
   voyageNumber: number;
   funds: number;
   debtBalance: number;
-  debtPaymentPerLeg: number;
+  debtPaymentPerDay: number;
   netEquity: number;
   reputation: number;
   stars: number;
@@ -590,12 +590,11 @@ export interface SimSnapshot {
   speed: 0 | 1 | 2;
   /** Current paid cleaner shift burn while moored; pause stops it. */
   drydockLaborCostPerMinute: number;
-  /** Builder-driven discount applied to construction, room upgrades, and refits. */
+  /** Builder-driven discount applied to construction and room upgrades. */
   builderDiscountPct: number;
   rooms: RoomInstance[];
   staff: StaffMember[];
   unlockedTech: TechId[];
-  completedRefits: string[];
   activeEvent: ActiveEvent | null;
   lastSummary: VoyageSummary | null;
   voyageHistory: VoyageSummary[];
