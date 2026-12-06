@@ -9,7 +9,9 @@ import {
 } from '@/sim/staffing';
 import { RoomInstance, SimSnapshot, StaffMember, StaffRole } from '@/sim/types';
 import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
-import { PeopleRenderer, PersonAppearance, personAppearance } from '@/systems/PeopleRenderer';
+import { PeopleRenderer, PersonAppearance, PersonPose, personAppearance } from '@/systems/PeopleRenderer';
+import { PARK_DECK_Y, PARK_ENTRY, parkCrewPost, parkEntryCell, parkPoint } from '@/systems/WaterslideLayout';
+import { WaterslideRides } from '@/systems/WaterslideRides';
 
 export type TilePathFinder = (
   sx: number,
@@ -44,6 +46,7 @@ interface PassengerAgent extends AgentPresentation {
 }
 
 interface CrewAgent extends AgentPresentation {
+  parkPose?: PersonPose;
   staffId: string;
   role: StaffRole;
   /** Deck the crew member currently occupies (virtual world Z). */
@@ -79,6 +82,7 @@ export class ShipAgents {
   private popCooldown = 0;
   private activeDeck = -1;
   private readonly people: PeopleRenderer;
+  private readonly rides = new WaterslideRides();
   private pops: { sprite: THREE.Sprite; age: number; x: number; y: number; z: number }[] = [];
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
@@ -89,6 +93,9 @@ export class ShipAgents {
   }
 
   resetAgents(): void {
+    this.rides.reset();
+    this.root.userData.waterslideRiders = [];
+    this.root.userData.waterslideCompleted = this.rides.completed;
     this.crewById.clear();
     this.passengers = Array.from({ length: MAX_PASSENGERS }, (_, i) => ({
       active: false,
@@ -127,15 +134,29 @@ export class ShipAgents {
     this.updatePassengers(step, snap, height, findPath);
     this.updateCrew(step, snap, height, findPath);
     this.people.begin();
-    for (const passenger of this.passengers) {
+    for (let i = 0; i < this.passengers.length; i++) {
+      const passenger = this.passengers[i];
       if (!passenger.active || passenger.z > activeDeck) continue;
-      this.drawPerson(passenger, null, step);
+      const ride = this.rides.get(i);
+      if (ride) {
+        if (ride.hidden) continue;
+        if (step > 0) passenger.gait += ride.stepDistance * 10.5;
+        const facing = Math.atan2(ride.direction.x, ride.direction.z);
+        const slope = Math.atan2(-ride.direction.y, Math.hypot(ride.direction.x, ride.direction.z));
+        const pitch = ride.seated * (ride.recline > 0 ? slope : Math.max(-0.3, Math.min(0.9, slope))) - ride.recline;
+        this.people.person(passenger.appearance, null, ride.position.x, ride.position.z, passenger.z,
+          facing, passenger.gait, ride.walking ? 1 : 0, this.timeSec + passenger.phaseOffset,
+          { elevation: ride.position.y, seated: ride.seated, pitch });
+      } else this.drawPerson(passenger, null, step, this.parkGroundPose(passenger, snap.rooms));
     }
     for (const agent of this.crewById.values()) {
       if (agent.z > activeDeck) continue;
-      this.drawPerson(agent, agent.role, step);
+      this.drawPerson(agent, agent.role, step, agent.parkPose ?? this.parkGroundPose(agent, snap.rooms));
     }
     this.people.end();
+    this.root.userData.waterslideRiders = this.rides.diagnostics();
+    this.root.userData.waterslideCrew = [...this.crewById.values()].filter(c => c.parkPose).map(c => ({ id: c.staffId, roomId: c.commitRoomId,
+      position: [c.gx, c.parkPose!.elevation, c.gy] }));
     for (let i = this.pops.length - 1; i >= 0; i--) {
       const pop = this.pops[i];
       pop.age += dt;
@@ -151,7 +172,7 @@ export class ShipAgents {
     }
   }
 
-  private drawPerson(agent: PassengerAgent | CrewAgent, role: StaffRole | null, dt: number): void {
+  private drawPerson(agent: PassengerAgent | CrewAgent, role: StaffRole | null, dt: number, pose?: PersonPose): void {
     const moving = agent.waitSec <= 0 && agent.path.length > 0;
     if (moving) {
       const target = agent.path[0];
@@ -161,11 +182,16 @@ export class ShipAgents {
     }
     agent.stride += ((moving ? 1 : 0) - agent.stride) * (1 - Math.exp(-dt * 16));
     this.people.person(agent.appearance, role, agent.gx, agent.gy, agent.z,
-      agent.facing, agent.gait, agent.stride, this.timeSec + agent.phaseOffset);
+      agent.facing, agent.gait, agent.stride, this.timeSec + agent.phaseOffset, pose);
+  }
+
+  private parkGroundPose(agent: { gx: number; gy: number; z: number }, rooms: readonly RoomInstance[]): PersonPose | undefined {
+    const park = rooms.find(room => room.typeId === 'waterslide' && room.z === agent.z && room.cells.some(c => c.x === Math.round(agent.gx) && c.y === Math.round(agent.gy)));
+    return park ? { elevation: parkPoint(park, [0, PARK_DECK_Y, 0]).y } : undefined;
   }
 
   private spawnPop(x: number, z: number, text: string, color: string): void {
-    if (this.pops.length >= 14) return;
+    if (typeof document === 'undefined' || this.pops.length >= 14) return;
     const sprite = this.assets.label(text, color, 0.95);
     const y = deckElevation(this.activeDeck) + 1.0;
     x += deckOffsetX(this.activeDeck);
@@ -190,6 +216,7 @@ export class ShipAgents {
       snap.phase === 'sailing' && snap.passengers > 0
         ? Math.min(MAX_PASSENGERS, snap.passengers)
         : 0;
+    this.rides.update(dt, snap.rooms);
 
     this.popCooldown = Math.max(0, this.popCooldown - dt);
     const accessibleByDeck = new Map<number, RoomInstance[]>();
@@ -205,10 +232,18 @@ export class ShipAgents {
     for (let i = 0; i < MAX_PASSENGERS; i++) {
       const p = this.passengers[i];
       if (i >= targetCount) {
+        this.rides.remove(i);
         p.active = false;
         p.path.length = 0;
         p.waitSec = 0;
         p.wanderLeft = 0;
+        continue;
+      }
+      const visit = this.rides.get(i);
+      if (visit) {
+        p.gx = visit.position.x; p.gy = visit.position.z;
+        if (visit.phase !== 'done') continue;
+        this.rides.remove(i); p.path = []; p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 1.6; p.wanderLeft = 0;
         continue;
       }
 
@@ -239,15 +274,17 @@ export class ShipAgents {
           } else {
             const startRoom = roomsOnDeck[i % roomsOnDeck.length];
             const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
-            p.gx = startCell.x + 0.5;
-            p.gy = startCell.y + 0.5;
+            const access = startRoom.typeId === 'waterslide' ? accessCellForDeck(snap, preferredDeck) : null;
+            p.gx = access?.x ?? startCell.x + 0.5;
+            p.gy = access?.y ?? startCell.y + 0.5;
             p.targetRoomId = startRoom.id;
           }
         } else {
           const startRoom = roomsOnDeck[i % roomsOnDeck.length];
           const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
-          p.gx = startCell.x + 0.5;
-          p.gy = startCell.y + 0.5;
+          const access = startRoom.typeId === 'waterslide' ? accessCellForDeck(snap, preferredDeck) : null;
+          p.gx = access?.x ?? startCell.x + 0.5;
+          p.gy = access?.y ?? startCell.y + 0.5;
           p.targetRoomId = startRoom.id;
         }
         this.assignNextPassengerTarget(p, accessibleFor(p.z), deckWidth(snap.hullWidth, snap.deckCount, p.z), height, findPath, true);
@@ -280,6 +317,8 @@ export class ShipAgents {
       }
 
       this.stepAlongPath(p, p.speed * dt, () => {
+        const park = snap.rooms.find(room => room.id === p.targetRoomId && room.typeId === 'waterslide');
+        if (park && this.rides.join(i, park)) { p.path = []; p.waitSec = 0; p.wanderLeft = 0; return; }
         p.waitSec = 1.2 + (i % 4) * 0.65;
       });
     }
@@ -301,7 +340,7 @@ export class ShipAgents {
       p.targetRoomId != null ? roomsOnDeck.find((r) => r.id === p.targetRoomId) : undefined;
 
     // Prefer in-room wander while we still have steps left.
-    if (!forceNewRoom && currentRoom && currentRoom.cells.length > 0 && p.wanderLeft > 0) {
+    if (!forceNewRoom && currentRoom && currentRoom.typeId !== 'waterslide' && currentRoom.cells.length > 0 && p.wanderLeft > 0) {
       p.wanderLeft -= 1;
       this.setAgentPathToRoomCell(p, currentRoom, width, height, findPath);
       return;
@@ -311,6 +350,11 @@ export class ShipAgents {
     let ty = Math.floor(Math.random() * Math.max(1, height));
     if (roomsOnDeck.length > 0 && Math.random() < 0.9) {
       const room = roomsOnDeck[Math.floor(Math.random() * roomsOnDeck.length)];
+      if (room.typeId === 'waterslide') {
+        const gate = parkEntryCell(room), entry = parkPoint(room, PARK_ENTRY);
+        p.targetRoomId = room.id; p.wanderLeft = 0; p.targetX = entry.x; p.targetY = entry.z;
+        this.applyPath(p, gate.x, gate.y, findPath); return;
+      }
       const cell = room.cells[Math.floor(Math.random() * room.cells.length)];
       p.targetRoomId = room.id;
       p.wanderLeft =
@@ -322,6 +366,9 @@ export class ShipAgents {
       // Random hallway-ish tile — still never a crew cabin cell.
       p.targetRoomId = null;
       p.wanderLeft = 0;
+      if (roomsOnDeck.some(room => room.typeId === 'waterslide' && room.cells.some(c => c.x === tx && c.y === ty))) {
+        p.waitSec = 1; p.path = []; return;
+      }
     }
     p.targetX = clamp(tx + (Math.random() - 0.5) * 0.36, 0.1, width - 0.9);
     p.targetY = clamp(ty + (Math.random() - 0.5) * 0.36, 0.1, height - 0.9);
@@ -335,6 +382,7 @@ export class ShipAgents {
     findPath?: TilePathFinder
   ): void {
     const activeIds = new Set<string>();
+    const parkCrew = new Map<string, number>();
 
     for (const member of snap.staff) {
       const targetRoom = this.resolveCrewStation(member, snap);
@@ -343,7 +391,7 @@ export class ShipAgents {
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);
-      const cell = pickRoomCell(targetRoom, agent?.gx, agent?.gy);
+      const cell = targetRoom.typeId === 'waterslide' ? parkEntryCell(targetRoom) : pickRoomCell(targetRoom, agent?.gx, agent?.gy);
       const tx = clamp(cell.x + (Math.random() - 0.5) * 0.4, 0.1, width - 0.9);
       const ty = clamp(cell.y + (Math.random() - 0.5) * 0.4, 0.1, height - 0.9);
       const tKey = `${targetRoom.z}:${targetRoom.id}`;
@@ -376,6 +424,7 @@ export class ShipAgents {
         this.crewById.set(member.id, agent);
         this.commitCrewToRoom(agent, targetRoom, cell.x, cell.y, tx, ty, tKey, findPath, true);
       } else {
+        agent.parkPose = undefined;
         agent.role = member.role;
         if (agent.waitSec > 0) agent.waitSec -= dt;
 
@@ -391,6 +440,17 @@ export class ShipAgents {
           // Dwelling finished (or just arrived with wait already consumed) — wander / HK cycle.
           this.continueCrewIdleOrWander(agent, member, targetRoom, snap, width, height, findPath);
         }
+      }
+
+      if (targetRoom.typeId === 'waterslide') {
+        const index = parkCrew.get(targetRoom.id) ?? 0;
+        parkCrew.set(targetRoom.id, index + 1);
+        const post = parkCrewPost(targetRoom, index);
+        agent.gx = agent.targetX = post.position.x; agent.gy = agent.targetY = post.position.z;
+        agent.z = targetRoom.z; agent.path = []; agent.waitSec = 1;
+        agent.commitRoomId = targetRoom.id; agent.facing = post.facing; agent.stride = 0;
+        agent.parkPose = { elevation: post.position.y };
+        continue;
       }
 
       if (agent.waitSec > 0) continue;
@@ -567,6 +627,7 @@ export class ShipAgents {
     onArrive: () => void
   ): void {
     if (stepBudget <= 0) return;
+    if (!agent.path.length && Math.hypot(agent.targetX - agent.gx, agent.targetY - agent.gy) > 0.08) return;
     const wp = agent.path.length > 0 ? agent.path[0] : { x: agent.targetX, y: agent.targetY };
     const dx = wp.x - agent.gx;
     const dy = wp.y - agent.gy;
@@ -653,5 +714,16 @@ function accessCellForDeck(
     return { x: pick.x, y: pick.y, z };
   }
   // Empty upper deck mid-bow shaft (legacy walkable seed) before stairs are placed.
+  const parks = snap.rooms.filter(r => r.z === z && r.typeId === 'waterslide');
+  const occupied = new Set(parks.flatMap(r => r.cells.map(c => `${c.x},${c.y}`)));
+  if (occupied.has(`${gw.x},${gw.y}`)) {
+    const gate = parkEntryCell(parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y))!);
+    let best = { x: gw.x, y: gw.y, z }, distance = Infinity;
+    for (let x = 0; x < deckWidth(snap.hullWidth, snap.deckCount, z); x++) for (let y = 0; y < snap.hullHeight; y++) {
+      const score = Math.abs(x - gate.x) + Math.abs(y - gate.y);
+      if (!occupied.has(`${x},${y}`) && score < distance) { best = { x, y, z }; distance = score; }
+    }
+    return best;
+  }
   return { x: gw.x, y: gw.y, z };
 }

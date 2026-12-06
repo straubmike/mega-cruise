@@ -9,6 +9,7 @@ import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
 import { ShipRenderer, HighlightCell, PlacementPreview } from '@/systems/ShipRenderer';
 import { ShipAgents } from '@/systems/ShipAgents';
+import { parkPathBlockers } from '@/systems/WaterslideLayout';
 import { OceanRenderer } from '@/systems/OceanRenderer';
 import { EnvironmentLighting } from '@/systems/EnvironmentLighting';
 import { createFleetDrydockLayout } from '@/systems/DrydockLayout';
@@ -251,8 +252,9 @@ export class ShipDeckScene {
       this.redrawHover();
     }
     this.lighting.update(dt, snap, this.shipOffsetX, this.shipOffsetZ);
+    const blocked = parkPathBlockers(snap.rooms);
     this.agents.update(dt, snap, this.deckManager.getActiveDeck(), this.deckManager.getWidth(), this.deckManager.getHeight(),
-      (sx, sy, tx, ty, z) => this.deckManager.findTilePath(sx, sy, tx, ty, z));
+      (sx, sy, tx, ty, z) => this.deckManager.findTilePath(sx, sy, tx, ty, z, blocked.get(z)));
     this.ocean.update(dt, snap, this.deckManager.getWidth(0), this.deckManager.getHeight());
     this.roomRedrawAccum += dt;
     if (this.roomRedrawAccum >= 0.25) {
@@ -361,7 +363,7 @@ export class ShipDeckScene {
           this.centerGrid(true);
         } else if (key === 'r' && !e.repeat) {
           e.preventDefault();
-          this.rotatePlacement();
+          this.rotateRoomOrPlacement();
         } else if (key === 'o') {
           const modes: OverlayMode[] = ['normal', 'view', 'noise', 'hygiene', 'flow'];
           const next = modes[(modes.indexOf(this.overlayMode) + 1) % modes.length];
@@ -395,6 +397,13 @@ export class ShipDeckScene {
   }
 
   private getZoneRect(): GridRect | null {
+    const fixed = ROOM_CATALOG[this.buildRoomType].fixedFootprint;
+    const anchor = this.zoneDragStart ?? (this.toolMode === 'build' && fixed ? this.hoveredCell : null);
+    if (fixed && anchor) {
+      const width = this.placementRotation % 2 ? fixed.height : fixed.width;
+      const height = this.placementRotation % 2 ? fixed.width : fixed.height;
+      return { x0: anchor.x, y0: anchor.y, x1: anchor.x + width - 1, y1: anchor.y + height - 1 };
+    }
     if (!this.zoneDragStart || !this.zoneDragEnd) return null;
     const rect = DeckManager.normalizeRect(this.zoneDragStart, this.zoneDragEnd);
     return this.zoneTurns % 2 ? {
@@ -404,9 +413,19 @@ export class ShipDeckScene {
     } : rect;
   }
 
-  private rotatePlacement(): void {
+  private rotateRoomOrPlacement(): void {
     if (this.sim.getSnapshot().phase !== 'drydock') return;
-    if (this.toolMode === 'build') {
+    const selectedRoom = this.toolMode === 'select' && this.selectedCell
+      ? this.sim.getRoomAt(this.selectedCell.x, this.selectedCell.y, this.deckManager.getActiveDeck())
+      : undefined;
+    if (selectedRoom) {
+      const result = this.sim.rotateRoom(selectedRoom.id);
+      if (!result.ok) {
+        if (result.message) this.hud.showToast(result.message, 'err');
+        return;
+      }
+      this.hud.showToast(`Room ${selectedRoom.code}: ${(selectedRoom.rotation ?? 0) * 90}°`, 'ok');
+    } else if (this.toolMode === 'build') {
       this.placementRotation = ((this.placementRotation + 1) % 4) as PlacementRotation;
       if (this.zoneDragStart) this.zoneTurns = (this.zoneTurns + 1) % 4;
       this.hud.showToast(`${ROOM_CATALOG[this.buildRoomType].name}: ${this.placementRotation * 90}° · R to rotate`, 'ok');
@@ -640,7 +659,7 @@ export class ShipDeckScene {
           ...(cell.rotation === undefined ? {} : { rotation: cell.rotation }),
         })),
       }));
-      const invalid = placements.some((room) => room.cells.some((cell) => {
+      const invalid = placements.some((room) => this.sim.getRoomPlacementError(room.typeId, room.cells, z, room.rotation) || room.cells.some((cell) => {
         if (cell.x >= this.deckManager.getWidth() || cell.y >= this.deckManager.getHeight()) return true;
         if (this.deckManager.isReservedAccessCell(cell.x, cell.y, z) && room.typeId !== 'hallway') return true;
         return Boolean(this.sim.getRoomAt(cell.x, cell.y, z));
@@ -693,11 +712,12 @@ export class ShipDeckScene {
       const color = invalid ? 0xe57373 : 0xd3ac58;
       // Ghost shows the active-deck cell; red means the column/neighbors are blocked.
       cells.push({ ...this.hoveredCell, color });
-    } else if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
+    } else if (this.toolMode === 'build' && this.getZoneRect()) {
       const rect = this.getZoneRect()!;
       const z = this.deckManager.getActiveDeck();
-      const originRoom = this.sim.getRoomAt(this.zoneDragStart.x, this.zoneDragStart.y, z);
-      const extendingId = originRoom?.typeId === this.buildRoomType ? originRoom.id : null;
+      const origin = this.zoneDragStart ?? this.hoveredCell!;
+      const originRoom = this.sim.getRoomAt(origin.x, origin.y, z);
+      const extendingId = !ROOM_CATALOG[this.buildRoomType].fixedFootprint && originRoom?.typeId === this.buildRoomType ? originRoom.id : null;
       let invalid = rect.x1 >= this.deckManager.getWidth() || rect.y1 >= this.deckManager.getHeight()
         || this.deckManager.hasInteriorWallInRect(rect, z);
       const count = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
@@ -712,6 +732,11 @@ export class ShipDeckScene {
         placeableCount += 1;
       }
       if (isHallway && placeableCount === 0) invalid = true;
+      const footprint = [];
+      for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) footprint.push({ x, y });
+      const proposed = new Map((extendingId ? originRoom!.cells : []).map(c => [`${c.x},${c.y}`, c]));
+      for (const cell of footprint) proposed.set(`${cell.x},${cell.y}`, cell);
+      invalid ||= Boolean(this.sim.getRoomPlacementError(this.buildRoomType, [...proposed.values()], z, this.placementRotation));
       for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
         const reserved = this.deckManager.isReservedAccessCell(x, y, z);
         if (reserved && isHallway) continue;
@@ -721,7 +746,8 @@ export class ShipDeckScene {
       const z = this.deckManager.getActiveDeck();
       const occupied =
         this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z) ||
-        (this.toolMode === 'build' && this.deckManager.isReservedAccessCell(this.hoveredCell.x, this.hoveredCell.y, z));
+        (this.toolMode === 'build' && (this.deckManager.isReservedAccessCell(this.hoveredCell.x, this.hoveredCell.y, z)
+          || this.sim.getRoomPlacementError(this.buildRoomType, [this.hoveredCell], z)));
       const color = this.toolMode === 'build' ? occupied ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor : 0xe8cc88;
       cells.push({ ...this.hoveredCell, color });
     }
@@ -729,6 +755,7 @@ export class ShipDeckScene {
     const placements: PlacementPreview[] =
       this.toolMode === 'build' &&
       cells.length &&
+      !this.sim.getRoomPlacementError(this.buildRoomType, cells, this.deckManager.getActiveDeck(), this.placementRotation) &&
       !cells.some((cell) => this.deckManager.isReservedAccessCell(cell.x, cell.y, this.deckManager.getActiveDeck()))
         ? [{ typeId: this.buildRoomType, rotation: this.placementRotation, cells }]
         : [];
@@ -935,6 +962,7 @@ export class ShipDeckScene {
       }
     }
     if (this.toolMode === 'build' && this.zoneDragStart && this.hoveredCell) {
+      if (ROOM_CATALOG[this.buildRoomType].fixedFootprint) this.zoneDragStart = { ...this.hoveredCell };
       if (
         !this.zoneDragEnd ||
         this.zoneDragEnd.x !== this.hoveredCell.x ||
@@ -1200,6 +1228,12 @@ export class ShipDeckScene {
         const y = anchor.y + c.dy;
         return !(isHallway && x === gangway.x && y === gangway.y);
       });
+      const placementError = this.sim.getRoomPlacementError(room.typeId,
+        placeCells.map(c => ({ x: anchor.x + c.dx, y: anchor.y + c.dy })), z, room.rotation);
+      if (placementError) {
+        this.hud.showToast(placementError, 'err');
+        return;
+      }
       if (isHallway && placeCells.length === 0) {
         this.hud.showToast('Gangway/Stairs already serve as the entrance walkway.', 'err');
         return;

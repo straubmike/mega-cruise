@@ -15,6 +15,8 @@ export interface PersonAppearance {
   glasses: boolean;
 }
 
+export interface PersonPose { elevation: number; seated?: number; pitch?: number }
+
 const SKIN = [0xf0c9a5, 0xdca579, 0xb97f55, 0x8c593f, 0x613f32, 0xe5b394];
 const HAIR = [0x29231f, 0x50372a, 0x916441, 0xc9a35e, 0xb8ada1, 0x743e2b];
 const SHIRTS = [0xd97653, 0xe3bd65, 0x448f91, 0x8a749e, 0x799665, 0xc66d89, 0x5c86ac, 0xeee3ce];
@@ -119,15 +121,16 @@ export class PeopleRenderer {
   }
 
   person(a: PersonAppearance, role: StaffRole | null, x: number, z: number, deck: number,
-    yaw: number, phase: number, stride: number, time: number): void {
+    yaw: number, phase: number, stride: number, time: number, pose?: PersonPose): void {
     this.reservePerson();
     const uniform = role ? UNIFORMS[role] : null;
     const shirt = uniform?.shirt ?? a.shirt, trousers = uniform?.trousers ?? a.trousers;
     const shorts = !role && a.outfit === 1;
     const swing = Math.sin(phase) * stride;
-    const bob = (1 - Math.cos(phase * 2)) * 0.0025 * stride;
-    this.local.position.set(x + deckOffsetX(deck), deckElevation(deck) + 0.025, z);
-    this.local.rotation.set(0, yaw, 0);
+    const seated = pose?.seated ?? 0;
+    const bob = (1 - Math.cos(phase * 2)) * 0.0025 * stride * (1 - seated) - seated * 0.14;
+    this.local.position.set(x + deckOffsetX(deck), deckElevation(deck) + (pose?.elevation ?? 0.025), z);
+    this.local.rotation.set(pose?.pitch ?? 0, yaw, 0, 'YXZ');
     this.local.scale.set(a.width, a.height, 1);
     this.local.updateMatrix();
     this.base.copy(this.local.matrix);
@@ -160,11 +163,11 @@ export class PeopleRenderer {
     this.part('details', 0, 0.218 + bob, 0, 0.137, 0.045, 0.087, trousers);
     this.part('details', 0, 0.233 + bob, 0.002, 0.14, 0.013, 0.09, role ? INK : trousers);
     for (const side of [-1, 1]) {
-      const hip = swing * side * 0.38;
+      const hip = swing * side * 0.38 * (1 - seated) - 1.35 * seated;
       this.pivot(side * 0.042, 0.212 + bob, 0, hip);
       this.part('limbs', 0, -0.046, 0, 0.063, 0.118, 0.068, trousers);
       // Flex only the trailing knee, keeping the planted leg close to the deck.
-      const knee = Math.max(0, swing * side) * 0.52;
+      const knee = Math.max(0, swing * side) * 0.52 * (1 - seated) + 0.15 * seated;
       this.local.position.set(0, -0.098, 0);
       this.local.rotation.set(knee, 0, 0);
       this.local.scale.setScalar(1);
@@ -174,7 +177,7 @@ export class PeopleRenderer {
       this.part('details', 0, -0.087, 0.016, 0.062, 0.04, 0.107, role ? INK : a.shoes);
       this.part('details', 0, -0.101, 0.02, 0.064, 0.01, 0.109, role ? 0x44484a : IVORY);
 
-      this.pivot(side * 0.09, 0.366 + bob, 0, -hip * 0.8, side * -0.09);
+      this.pivot(side * 0.09, 0.366 + bob, 0, -hip * 0.8 * (1 - seated) - seated * 0.55, side * -0.09);
       this.part('limbs', 0, -0.027, 0, 0.054, 0.076, 0.06, shirt);
       this.part('limbs', 0, -0.062, 0, 0.037, 0.058, 0.04, a.skin);
       this.local.position.set(0, -0.079, 0);

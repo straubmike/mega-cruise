@@ -58,7 +58,7 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   waiter: ['restaurant'],
   dealer: ['slots', 'blackjack'],
   medic: ['medbay'],
-  entertainer: ['show_lounge', 'theater'],
+  entertainer: ['show_lounge', 'theater', 'waterslide'],
   builder: [],
   mechanic: [],
 };
@@ -291,7 +291,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} cocktail bar or pool${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'entertainer') {
-    return `Can perform in ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can cover ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'} or waterslide parks. The first park crew member takes the tower; others cover the runouts.`;
   }
   if (role === 'mechanic') {
     return `Can maintain ${eligibleCount} service room${eligibleCount === 1 ? '' : 's'} and auto-prioritizes breakdowns.`;

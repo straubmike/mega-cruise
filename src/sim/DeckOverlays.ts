@@ -20,6 +20,8 @@ export interface DeckOverlayData {
 const NOISE_SOURCE_DB: Partial<Record<string, number>> = {
   theater: 96,
   pool: 78,
+  swimming_pool: 78,
+  waterslide: 82,
   slots: 72,
   blackjack: 68,
   buffet: 54,
@@ -83,7 +85,7 @@ export function computeDeckOverlayData(
   }
   // Pool & Deluxe Suites radiate +10 prestige to immediate neighbors
   for (const r of roomsOnDeck) {
-    if (r.typeId !== 'pool' && r.typeId !== 'deluxe_cabin' && r.typeId !== 'restaurant') continue;
+    if (r.typeId !== 'pool' && r.typeId !== 'swimming_pool' && r.typeId !== 'deluxe_cabin' && r.typeId !== 'restaurant') continue;
     for (const c of r.cells) {
       for (const d of DIRS) {
         const nx = c.x + d.dx;

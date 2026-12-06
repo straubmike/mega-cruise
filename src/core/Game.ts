@@ -73,6 +73,7 @@ export class Game {
     if (this.destroyed || this.contextLost) return;
     const dt = this.previousTime ? Math.min((time - this.previousTime) / 1000, 0.1) : 0;
     this.previousTime = time;
+    this.assets.animate(dt);
     this.gameScene.update(dt);
     this.renderFrame();
   };

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomTypeId } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
+import { CabinMaterials, isCabinType } from '@/systems/CabinMaterials';
 
 const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   bunk: ['#567b83', '#668c92'], staff_cabin: ['#657b69', '#738a76'],
@@ -10,6 +11,8 @@ const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   toilet: ['#e1ebe2', '#a7c5bd'], medbay: ['#dce8db', '#b0d0bd'],
   slots: ['#564363', '#6d5477'], blackjack: ['#325f55', '#3b7365'],
   pool: ['#3da5b1', '#6cc8ce'], show_lounge: ['#6f3b87', '#9c5bb2'],
+  swimming_pool: ['#22b8d2', '#8bdfeb'],
+  waterslide: ['#e5d6b4', '#b6c8bd'],
   theater: ['#743d57', '#8b5268'], brig: ['#83908e', '#9ca7a1'],
   hallway: ['#7d8a99', '#a8b8c4'],
 };
@@ -18,8 +21,10 @@ const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
 export class DeckMaterials {
   readonly teak: THREE.MeshStandardMaterial;
   private rooms = new Map<RoomTypeId, THREE.MeshStandardMaterial>();
+  private readonly cabins: CabinMaterials;
 
   constructor(private readonly assets: ThreeAssets) {
+    this.cabins = new CabinMaterials(assets);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 256;
     const ctx = canvas.getContext('2d')!;
@@ -46,6 +51,8 @@ export class DeckMaterials {
   }
 
   room(type: RoomTypeId): THREE.MeshStandardMaterial {
+    if (type === 'pool') return this.teak;
+    if (isCabinType(type)) return this.cabins.floor(type);
     let material = this.rooms.get(type);
     if (material) return material;
     const canvas = document.createElement('canvas');
@@ -54,17 +61,10 @@ export class DeckMaterials {
     const colors = FLOOR_COLORS[type];
     ctx.fillStyle = colors[0];
     ctx.fillRect(0, 0, 128, 128);
-    if (['snack', 'toilet', 'medbay', 'restaurant', 'buffet'].includes(type)) {
+    if (['snack', 'toilet', 'medbay', 'restaurant', 'buffet', 'waterslide'].includes(type)) {
       for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) {
         ctx.fillStyle = colors[(x + y) % 2];
         ctx.fillRect(x * 32 + 1, y * 32 + 1, 30, 30);
-      }
-    } else if (type === 'pool') {
-      ctx.strokeStyle = colors[1];
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 128; i += 16) {
-        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 128); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(128, i); ctx.stroke();
       }
     } else {
       ctx.strokeStyle = colors[1];
@@ -79,8 +79,7 @@ export class DeckMaterials {
       ctx.strokeRect(10, 10, 108, 108);
     }
     material = new THREE.MeshStandardMaterial({
-      map: this.assets.texture(canvas), roughness: type === 'pool' ? 0.18 : 0.78,
-      metalness: type === 'pool' ? 0.16 : 0,
+      map: this.assets.texture(canvas), roughness: 0.78, metalness: 0,
     });
     this.rooms.set(type, material);
     return material;

@@ -1,11 +1,40 @@
 import * as THREE from 'three';
 import { PlacementRotation, RoomTypeId } from '@/sim/types';
 import { DECK_CLEAR_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
+import { CabinModels } from '@/systems/CabinModels';
+import { CabinType } from '@/systems/CabinMaterials';
+import { WaterslideModels } from '@/systems/WaterslideModels';
+import { PoolModels } from '@/systems/PoolModels';
+import { ParkPoolConnection } from '@/systems/WaterslideLayout';
 
 /** Small, fully modeled room furnishings. Every room upgrade has its own silhouette. */
 export class RoomModels {
   private readonly furnitureScales = new Map<RoomTypeId, number>();
-  constructor(private readonly a: ThreeAssets) {}
+  private readonly cabins: CabinModels;
+  private readonly waterslides: WaterslideModels;
+  private readonly pools: PoolModels;
+  constructor(private readonly a: ThreeAssets) {
+    this.cabins = new CabinModels(a);
+    this.waterslides = new WaterslideModels(a);
+    this.pools = new PoolModels(a);
+  }
+
+  buildWaterslide(parent: THREE.Group, cells: readonly { x: number; y: number }[], rotation: PlacementRotation, connected = false): void {
+    this.waterslides.buildZone(parent, cells, rotation, connected);
+  }
+
+  buildPool(parent: THREE.Group, cells: readonly { x: number; y: number }[], connections: readonly ParkPoolConnection[] = []): void {
+    this.pools.buildZone(parent, cells, connections);
+  }
+
+  buildCabinAnnex(type: CabinType, parent: THREE.Group, x: number, z: number, rotation: PlacementRotation, index: number): void {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = -rotation * Math.PI / 2;
+    g.scale.setScalar(0.85);
+    parent.add(g);
+    this.cabins.annex(type, g, index);
+  }
 
   build(type: RoomTypeId, parent: THREE.Group, x: number, z: number, rotation: PlacementRotation = 0): void {
     const g = new THREE.Group();
@@ -42,28 +71,10 @@ export class RoomModels {
 
     switch (type) {
       case 'bunk':
-        bed(-0.13, 0, 0.44, 0x397b98);
-        box(0.28, 0.17, -0.22, 0.22, 0.34, 0.24, 0xd3a475);
-        cylinder(0.28, 0.4, -0.22, 0.11, 0.13, 0xffe5a2);
-        box(0.28, 0.04, 0.29, 0.22, 0.08, 0.2, 0xa16b43);
-        break;
       case 'staff_cabin':
-        bed(-0.14, 0, 0.42, 0x38766c);
-        bed(-0.14, 0, 0.42, 0x438e81, 0.47);
-        for (const px of [-0.36, 0.1]) for (const pz of [-0.38, 0.37])
-          box(px, 0.47, pz, 0.035, 0.94, 0.035, 0x344f59, 0.4);
-        box(0.3, 0.34, -0.2, 0.2, 0.68, 0.28, 0xe6dfcd);
-        for (let i = 0; i < 4; i++) box(0.3, 0.18 + i * 0.12, -0.05, 0.1, 0.025, 0.02, 0x315365);
-        break;
       case 'cabin':
       case 'deluxe_cabin':
-        bed(-0.05, -0.03, 0.61, type === 'deluxe_cabin' ? 0xa17aab : 0x42959e);
-        box(0.33, 0.16, -0.25, 0.16, 0.32, 0.2, 0xcead7b);
-        cylinder(0.33, 0.4, -0.25, 0.14, 0.15, 0xffe1a3);
-        if (type === 'deluxe_cabin') {
-          plant(0.31, 0.27);
-          box(-0.05, 0.035, 0.07, 0.82, 0.02, 0.87, 0xb1916b);
-        }
+        this.cabins.build(type, g);
         break;
       case 'snack':
         box(0, 0.22, -0.15, 0.8, 0.44, 0.36, 0xc94d45);
@@ -147,13 +158,32 @@ export class RoomModels {
         box(-0.1, 0.5, -0.38, 0.18, 0.055, 0.02, 0xd45356);
         box(-0.1, 0.5, -0.38, 0.055, 0.18, 0.025, 0xd45356);
         break;
+      case 'waterslide':
+        this.waterslides.build(g);
+        break;
+      case 'swimming_pool':
+        this.pools.buildZone(g, [{ x: 0, y: 0 }]);
+        break;
       case 'pool':
-        // Water and coping form one continuous surface; furniture sits at the pool's first cell.
-        for (const px of [-0.3, 0.3]) {
-          box(px, 0.12, 0, 0.2, 0.08, 0.65, 0xf4e9d2);
-          const back = box(px, 0.24, -0.21, 0.2, 0.08, 0.29, 0x4cabae);
-          back.rotation.x = 0.5;
+        for (const px of [-0.27, 0.27]) {
+          const lounger = new THREE.Group();
+          lounger.name = 'pool-deck-lounger';
+          lounger.position.x = px;
+          g.add(lounger);
+          for (const dx of [-0.105, 0.105]) {
+            a.box(lounger, dx, 0.14, 0.02, 0.025, 0.04, 0.71, 0xf0efe6, 0.3);
+            for (const pz of [-0.23, 0.27]) a.box(lounger, dx, 0.075, pz, 0.025, 0.14, 0.035, 0xf0efe6, 0.3);
+          }
+          a.box(lounger, 0, 0.166, 0.12, 0.21, 0.035, 0.48, 0x3c9aa6);
+          const back = a.box(lounger, 0, 0.235, -0.23, 0.215, 0.035, 0.3, 0x3c9aa6);
+          back.rotation.x = 0.52;
+          const pillow = a.box(lounger, 0, 0.31, -0.33, 0.17, 0.035, 0.1, 0xf5f0df);
+          pillow.rotation.x = 0.52;
+          for (let stripe = 0; stripe < 5; stripe++) a.box(lounger, 0, 0.186, 0.04 + stripe * 0.061,
+            0.205, 0.002, 0.016, 0xe6eadf);
         }
+        cylinder(0, 0.145, 0.03, 0.13, 0.025, 0xf0efe6);
+        cylinder(0, 0.075, 0.03, 0.025, 0.14, 0xc6d2d1, 0.5);
         break;
       case 'show_lounge':
         // Compact cabaret stage: velvet riser, curtain posts, and a magician spotlight.

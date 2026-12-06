@@ -686,7 +686,8 @@ export class DeckManager {
     sy: number,
     tx: number,
     ty: number,
-    z = this.activeDeck
+    z = this.activeDeck,
+    blockedCells?: ReadonlySet<string>
   ): { x: number; y: number }[] {
     const { width, height } = this.getFootprint(z);
     const startX = clamp(Math.round(sx), 0, width - 1);
@@ -724,6 +725,7 @@ export class DeckManager {
         const ny = cy + d.dy;
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
         if (this.hasWall(cx, cy, d.edge, z)) continue;
+        if (blockedCells?.has(`${nx},${ny}`)) continue;
         const nIdx = ny * width + nx;
         if (visited[nIdx] !== -1) continue;
         visited[nIdx] = cIdx;

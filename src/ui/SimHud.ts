@@ -117,9 +117,9 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
     ids: ['snack'],
   },
   fun: {
-    title: 'Entertainment, Shows & Pools',
-    sub: 'Start with unattended Slot Floors or a small Show Lounge. Entertainers turn lounge acts into full live shows.',
-    ids: ['slots', 'show_lounge', 'pool'],
+    title: 'Entertainment, Shows & Water Parks',
+    sub: 'Build a Pool for swimming and place Pool Deck with sun loungers around it or anywhere else. Pools grow from 1 tile.',
+    ids: ['slots', 'show_lounge', 'swimming_pool', 'pool', 'waterslide'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
@@ -686,8 +686,11 @@ export class SimHud {
     if (pill) {
       if (this.toolMode === 'build') {
         const def = ROOM_CATALOG[this.selectedBuildRoom];
+        const minimumCost = this.sim.getDrydockCost(def.cost + (def.minFootprint || def.fixedFootprint ? (def.minCells - 1) * def.costPerCell : 0));
         const rule =
-          def.id === 'hallway'
+          def.fixedFootprint
+            ? `top deck only · fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height}`
+            : def.id === 'hallway'
             ? 'free walkway · keeps rooms connected'
             : def.staffCapacity > 0
               ? STAFF_BUNK_RULE_LABEL
@@ -697,7 +700,9 @@ export class SimHud {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
           'active-tool-text',
-          `Zoning: ${def.name} (${def.cost > 0 ? `$${def.cost} · ` : ''}${rule}) — click or drag rectangle · R: rotate · drag from inside a zone to extend it · Esc to finish`
+          def.fixedFootprint
+            ? `Place ${def.name} ($${minimumCost} · ${rule}) — click to place · R: rotate · Esc to finish`
+            : `Zoning: ${def.name} (${minimumCost > 0 ? `$${minimumCost} · ` : ''}${rule}) — ${def.minFootprint ? 'drag rectangle' : 'click or drag rectangle'} · R: rotate · drag from inside a zone to extend it · Esc to finish`
         );
       } else if (this.toolMode === 'copy') {
         pill.className = 'active-tool-pill visible';
@@ -1290,6 +1295,7 @@ export class SimHud {
         <strong>Room ${room.code} — ${def.name}</strong>
       </div>
       <div class="card-meta">${capDesc}</div>
+      ${snap.phase === 'drydock' ? `<div class="card-sub">R: rotate · ${(room.rotation ?? 0) * 90}°</div>` : ''}
       ${envChipsHtml}
       ${staffingBadgeHtml}
       ${sizeFitHtml}
@@ -1680,9 +1686,10 @@ export class SimHud {
           const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
           const unlocked = snap.progressionTier >= reqTier;
           const active = this.toolMode === 'build' && this.selectedBuildRoom === typeId;
-          const displayCost = this.sim.getDrydockCost(def.cost);
+          const displayCost = this.sim.getDrydockCost(def.cost + (def.minFootprint || def.fixedFootprint ? (def.minCells - 1) * def.costPerCell : 0));
           const displayCellCost = this.sim.getDrydockCost(def.costPerCell);
-          const canAfford = snap.funds >= Math.min(displayCost, displayCellCost);
+          const canAfford = snap.funds >= (def.minFootprint || def.fixedFootprint ? displayCost : Math.min(displayCost, displayCellCost));
+          const wrongDeck = def.topDeckOnly && this.bridge.getDeckInfo().activeDeck !== snap.deckCount - 1;
 
           if (!unlocked) {
             return `
@@ -1697,7 +1704,9 @@ export class SimHud {
           }
 
           const statLine = [
-            typeId === 'hallway'
+            typeId === 'swimming_pool' ? '1 tile minimum · Drag to resize' : null,
+            def.topDeckOnly ? `Top deck only · ${def.fixedFootprint ? `Fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height}` : `${def.minFootprint!.width} × ${def.minFootprint!.height} minimum`}${wrongDeck ? ` · Switch to Deck ${snap.deckCount}` : ''}` : null,
+            def.fixedFootprint ? 'Click to place · R rotates · cannot resize' : typeId === 'hallway'
               ? 'Free walkway · keeps rooms connected'
               : def.staffCapacity > 0
                 ? STAFF_BUNK_RULE_LABEL
@@ -1708,8 +1717,8 @@ export class SimHud {
           ].filter(Boolean).join(' · ');
 
           return `
-            <button type="button" class="card clickable ${active ? 'selected' : ''} ${!inDrydock || !canAfford ? 'dim' : ''}"
-              data-build-room="${typeId}" ${!inDrydock ? 'disabled' : ''}>
+            <button type="button" class="card clickable ${active ? 'selected' : ''} ${!inDrydock || !canAfford || wrongDeck ? 'dim' : ''}"
+              data-build-room="${typeId}" ${!inDrydock || wrongDeck ? 'disabled' : ''}>
               <div class="card-head">
                 <span class="swatch" style="background:#${def.color.toString(16).padStart(6, '0')}"></span>
                 <strong>${def.name}</strong>
