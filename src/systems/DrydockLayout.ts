@@ -1,5 +1,6 @@
 import { bowLength } from '@/systems/ShipHull';
 import type { FleetShip } from '@/sim/types';
+import { deckWidth } from '@/sim/DeckLayout';
 
 export interface DockRect { minX: number; minZ: number; maxX: number; maxZ: number }
 export interface DockLock { centerZ: number; width: number; outerX: number }
@@ -47,13 +48,13 @@ export function createDrydockLayout(width: number, height: number, berthCount = 
 
 /** All berths fit the fleet's largest hull; each ship is centered in its own basin. */
 export function createFleetDrydockLayout(fleet: readonly FleetShip[]) {
-  const width = Math.max(...fleet.map((ship) => ship.hullWidth));
+  const width = Math.max(...fleet.map((ship) => deckWidth(ship.hullWidth, ship.deckCount, 0)));
   const height = Math.max(...fleet.map((ship) => ship.hullHeight));
   const berthCount = Math.max(...fleet.map((ship) => ship.berth)) + 2;
   const layout = createDrydockLayout(width, height, berthCount);
   const ships = fleet.map((ship) => {
     const basin = layout.basins[ship.berth];
-    const shipWidth = ship.hullWidth;
+    const shipWidth = deckWidth(ship.hullWidth, ship.deckCount, 0);
     return { ...ship, width: shipWidth,
       x: (basin.minX + basin.maxX - (-1.85 + shipWidth + bowLength(ship.hullHeight))) / 2,
       z: layout.locks[ship.berth].centerZ - (ship.hullHeight - 1) / 2,

@@ -1030,7 +1030,7 @@ export class SimHud {
       for (const c of r.cells) roomAtCell.set(`${c.x},${c.y}`, r);
     }
     const discSet = new Set(snap.hallwayReport.disconnectedRoomIds);
-    const gw = snap.hallwayReport.gangwayCell;
+    const gw = this.sim.getGangwayCell(deck.activeDeck);
     const showEntry = deck.activeDeck > 0 || snap.phase === 'drydock';
 
     const cellPx = Math.max(8, Math.min(20, Math.floor(208 / Math.max(deck.width, 1))));

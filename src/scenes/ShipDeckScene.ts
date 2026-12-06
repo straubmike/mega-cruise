@@ -4,7 +4,8 @@ import { DeckManager, GridRect, SavedWallSegment, StairMode, WallEdge, WallStyle
 import { isCrewCabinTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { OverlayMode, PlacementRotation, RoomTypeId } from '@/sim/types';
+import { savedSternBalconyRows, STERN_BALCONY_ROWS } from '@/sim/DeckLayout';
+import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
 import { ShipRenderer, HighlightCell, PlacementPreview } from '@/systems/ShipRenderer';
@@ -90,7 +91,9 @@ export class ShipDeckScene {
       },
       onAddDeck: () => {
         const newZ = this.deckManager.addDeck();
+        this.agents.resetAgents();
         this.deckManager.setActiveDeck(newZ);
+        this.centerGrid();
         this.updateActiveDeck();
         this.clearSelectionHover();
         this.redraw();
@@ -496,8 +499,24 @@ export class ShipDeckScene {
       const w = Number(parsed.sim.hullWidth ?? STARTING_FOOTPRINT.width);
       const h = Number(parsed.sim.hullHeight ?? STARTING_FOOTPRINT.height);
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
-      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1);
+      const previousSternRows = savedSternBalconyRows(parsed.sim);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1, previousSternRows);
       this.sim.importSaveData(parsed.sim);
+      const restoredWidth = this.sim.getSnapshot().hullWidth;
+      if (restoredWidth !== w) this.deckManager.resizeFootprint(restoredWidth, h);
+      // Apply the same stern-row conversion to each berthed ship's partitions and access cells.
+      const savedShips = Array.isArray(parsed.sim.inactiveShips) ? parsed.sim.inactiveShips as OwnedShip[] : [];
+      for (const ship of this.sim.getOwnedShips()) {
+        const previous = savedShips.find(saved => saved?.id === ship.id);
+        const layout = this.shipLayouts.get(ship.id);
+        if (!previous || !layout || previousSternRows === STERN_BALCONY_ROWS && previous.hullWidth === ship.hullWidth) continue;
+        const deck = new DeckManager(previous.hullWidth, ship.hullHeight, ship.deckCount);
+        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false, previousSternRows);
+        deck.resizeFootprint(ship.hullWidth, ship.hullHeight);
+        layout.walls = deck.exportAllWalls();
+        layout.doors = deck.exportAllDoors();
+        layout.stairs = deck.exportAllStairs();
+      }
     } catch {
       // Ignore corrupt save and start fresh
     } finally {

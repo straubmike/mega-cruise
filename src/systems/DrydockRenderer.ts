@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DrydockMaterials } from '@/systems/DrydockMaterials';
 import { createDrydockLayout, createFleetDrydockLayout, DockLock, DRYDOCK_DETAIL_SCALE } from '@/systems/DrydockLayout';
 import type { FleetShip } from '@/sim/types';
+import { gangwayX as gangwayXForShip } from '@/sim/DeckLayout';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { buildPier9Hangar } from '@/systems/Pier9Hangar';
 import { bowLength, HULL_BILGE_BEAM, HULL_BILGE_Y, HULL_KEEL_Y } from '@/systems/ShipHull';
@@ -105,7 +106,7 @@ export class DrydockRenderer {
     height = fleetLayout?.height ?? height;
     const { left, right, back, front, secondBack, secondFront, coast, yardStartX, shipOffsetX } = layout;
     const [mainBasin, secondBasin] = layout.basins;
-    const ships = fleetLayout?.ships ?? [{ width, hullWidth: width, hullHeight: height, x: shipOffsetX, z: 0, berth: 0 }];
+    const ships = fleetLayout?.ships ?? [{ width, hullWidth: width, hullHeight: height, deckCount: 1, x: shipOffsetX, z: 0, berth: 0 }];
     const lastFront = layout.basins[layout.basins.length - 1].minZ;
     this.root.userData.berthCount = layout.basins.length;
     this.root.userData.occupiedBerths = ships.map((ship) => ship.berth);
@@ -141,7 +142,7 @@ export class DrydockRenderer {
       this.retainingWall(right, rect.minZ, right, rect.maxZ);
       const ship = ships.find((entry) => layout.basins[entry.berth] === rect);
       this.retainingWall(left, rect.minZ, right, rect.minZ, true,
-        ship ? ship.x + (fleetLayout ? Math.floor(ship.hullWidth / 2) : gangwayX) : undefined);
+        ship ? ship.x + (fleetLayout ? gangwayXForShip(ship.hullWidth, ship.deckCount) : gangwayX) : undefined);
       this.box(right + 1.0, APRON + 0.02, (rect.minZ + rect.maxZ) / 2, 0.06, 0.02, rect.maxZ - rect.minZ, YELLOW);
     }
     for (const rect of layout.basins.slice(1)) this.retainingWall(right, rect.maxZ, left, rect.maxZ);
@@ -233,7 +234,7 @@ export class DrydockRenderer {
     a.batch(this.solids);
     for (const ship of ships) {
       const basin = layout.basins[ship.berth];
-      const ramp = buildBoardingRamp(this.solids, a, ship.x + (fleetLayout ? Math.floor(ship.hullWidth / 2) : gangwayX),
+      const ramp = buildBoardingRamp(this.solids, a, ship.x + (fleetLayout ? gangwayXForShip(ship.hullWidth, ship.deckCount) : gangwayX),
         basin.minZ - 0.4 - ship.z, APRON + 0.085);
       ramp.position.z = ship.z;
     }

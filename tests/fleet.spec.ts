@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type * as THREE from 'three';
 import type { SavedWallSegment } from '@/core/DeckManager';
 import { GameSim } from '@/sim/GameSim';
+import { deckWidth } from '@/sim/DeckLayout';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import type { OwnedShip, RoomInstance, StaffMember } from '@/sim/types';
 import { createFleetDrydockLayout } from '@/systems/DrydockLayout';
@@ -130,7 +131,7 @@ test('fleet dock creates one empty berth and fits every hull without overlapping
   expect(layout.locks).toHaveLength(6);
   expect(layout.ships.map((ship) => ship.berth)).toEqual([0, 1, 2, 3, 4]);
   for (const ship of layout.ships) {
-    expect(ship.width).toBe(ship.hullWidth);
+    expect(ship.width).toBe(deckWidth(ship.hullWidth, ship.deckCount, 0));
     const basin = layout.basins[ship.berth];
     expect(ship.x - 1.85).toBeGreaterThan(basin.minX);
     expect(ship.x + ship.width + bowLength(ship.hullHeight)).toBeLessThan(basin.maxX);
@@ -341,7 +342,7 @@ test('saved fleet boats remove factory top fronts while preserving lower glazing
   const lower = Array.from({ length: 8 }, (_, y) => ({
     x: 12, y, z: 0, edge: 1 as const, style: 'slanted_tinted_glass' as const, bowWindow: true,
   }));
-  const sharedLower = lower.map((wall) => ({ ...wall, x: 11 }));
+  const retainedLower = lower;
   const playerGlass = { x: 11, y: 0, z: 1, edge: 1 as const, style: 'tinted_glass' as const };
   const legacyWalls = [...lower, playerGlass, ...Array.from({ length: 7 }, (_, i) => ({
     x: 11, y: i + 1, z: 1, edge: 1 as const, style: 'tinted_glass' as const, bowWindow: true,
@@ -350,12 +351,12 @@ test('saved fleet boats remove factory top fronts while preserving lower glazing
     shipLayouts: { 'ship-1': { walls: legacyWalls, doors: [], stairs: [], activeDeck: 0 } },
   });
   const cleaned = await saved(page);
-  expect(cleaned.walls).toEqual([...sharedLower, playerGlass]);
-  expect((cleaned.shipLayouts['ship-1'] as { walls: SavedWallSegment[] }).walls).toEqual([...sharedLower, playerGlass]);
+  expect(cleaned.walls).toEqual([...retainedLower, playerGlass]);
+  expect((cleaned.shipLayouts['ship-1'] as { walls: SavedWallSegment[] }).walls).toEqual([...retainedLower, playerGlass]);
   await shipButton(page, 'ship-1').click();
   await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-1');
-  expect((await saved(page)).walls).toEqual([...sharedLower, playerGlass]);
+  expect((await saved(page)).walls).toEqual([...retainedLower, playerGlass]);
   await page.reload();
   await expect(shipButton(page, 'ship-1')).toHaveAttribute('aria-pressed', 'true');
-  expect((await saved(page)).walls).toEqual([...sharedLower, playerGlass]);
+  expect((await saved(page)).walls).toEqual([...retainedLower, playerGlass]);
 });

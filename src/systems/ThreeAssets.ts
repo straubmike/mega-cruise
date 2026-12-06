@@ -1,21 +1,33 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { deckColumnOffsetX } from '@/sim/DeckLayout';
 
 export const DECK_CLEAR_HEIGHT = 0.7;
 export const DECK_PLATE_THICKNESS = 0.14;
 export const DECK_HEIGHT = DECK_CLEAR_HEIGHT + DECK_PLATE_THICKNESS;
 export const SLANTED_WINDOW_RAKE = (DECK_CLEAR_HEIGHT - 0.04) / 1.27;
-// Shared widths: step each upper deck back to meet the lower slanted window tops.
-export const deckOffsetX = (deck: number): number => -deck * SLANTED_WINDOW_RAKE;
+// Lower levels gain stern terraces while the front keeps its original slanted stepping.
+export const deckOffsetX = (deck: number): number => deckColumnOffsetX(deck) - deck * SLANTED_WINDOW_RAKE;
 export const deckElevation = (deck: number): number => 0.9 + deck * DECK_HEIGHT;
 
 /** Geometry and materials shared across a complete ship. */
 export class ThreeAssets {
   /** One cosmetic clock for all cached materials, including previews and fleet ships. */
   readonly visualTime = { value: 0 };
+  private readonly animations = new Map<THREE.Object3D, (time: number) => void>();
 
-  animate(dt: number): void { this.visualTime.value += dt; }
+  animate(dt: number): void {
+    this.visualTime.value += dt;
+    for (const update of this.animations.values()) update(this.visualTime.value);
+  }
+
+  /** Moving subassemblies retain their transforms when their enclosing ship is batched. */
+  animateObject(object: THREE.Object3D, update: (time: number) => void): void {
+    object.userData.staticBatch = false;
+    this.animations.set(object, update);
+    update(this.visualTime.value);
+  }
 
   readonly boxGeometry = new RoundedBoxGeometry(1, 1, 1, 2, 0.07);
   readonly cylinderGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
@@ -101,6 +113,9 @@ export class ThreeAssets {
     const inverse = group.matrixWorld.clone().invert();
     group.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || Array.isArray(object.material)) return;
+      for (let owner: THREE.Object3D | null = object; owner && owner !== group; owner = owner.parent) {
+        if (owner.userData.staticBatch === false) return;
+      }
       const keptAttributes = new Set(['position', 'normal', 'uv', ...(object.geometry.userData.batchAttributes ?? [])]);
       let geometry = object.geometry.clone();
       geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, object.matrixWorld));
@@ -143,6 +158,7 @@ export class ThreeAssets {
 
   clear(group: THREE.Group): void {
     group.traverse((object) => {
+      this.animations.delete(object);
       if ((object instanceof THREE.Mesh || object instanceof THREE.Line) && object.userData.ownedGeometry) object.geometry.dispose();
       if ((object instanceof THREE.Mesh || object instanceof THREE.Line) && object.userData.ownedMaterial) {
         const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -189,6 +205,7 @@ export class ThreeAssets {
   }
 
   dispose(): void {
+    this.animations.clear();
     [this.boxGeometry, this.cylinderGeometry, this.sphereGeometry, this.planeGeometry].forEach((g) => g.dispose());
     this.materials.forEach((material) => material.dispose());
     this.textures.forEach((texture) => texture.dispose());

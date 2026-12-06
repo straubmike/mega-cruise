@@ -303,7 +303,7 @@ test('new upper decks share the hull footprint, remain unglazed, and preserve ex
   await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
 });
 
-test('deck additions keep the real lower layout and camera scale without forcing glass', async ({ page }) => {
+test('deck additions extend stern balconies while retaining the lower layout, cell scale, and optional glazing', async ({ page }) => {
   // Three's existing devtools hook observes the actual renderer without adding game UI or debug APIs.
   await page.addInitScript(() => {
     const scope = window as ProbedWindow;
@@ -392,9 +392,17 @@ test('deck additions keep the real lower layout and camera scale without forcing
     const after = await inspect();
     expect(after.bridge?.x).toBeCloseTo(deckOffsetX(count - 1) - 1.05);
     expect(after.bridge?.y).toBeCloseTo(deckElevation(count));
-    expect(after.projection).toEqual(before.projection);
-    expect(after.rooms).toEqual(before.rooms);
-    expect(after.lowerWalls).toEqual(before.lowerWalls);
+    expect(after.projection[0]).toBeLessThan(before.projection[0]);
+    const checkShift = (current: typeof before.rooms, original: typeof before.rooms) => {
+      expect(current).toHaveLength(original.length);
+      current.forEach((mesh, i) => {
+        expect([mesh.color, mesh.vertices]).toEqual([original[i].color, original[i].vertices]);
+        for (const bound of ['min', 'max'] as const) mesh[bound].forEach((value, axis) =>
+          expect(value).toBeCloseTo(original[i][bound][axis] + (axis === 0 ? count - 1 : 0), 5));
+      });
+    };
+    checkShift(after.rooms, before.rooms);
+    checkShift(after.lowerWalls, before.lowerWalls);
     expect(after.people.count).toBe(before.people.count);
     expect(after.people.y).toBeCloseTo(before.people.y);
     after.people.scale.forEach((size, i) => expect(size).toBeCloseTo(before.people.scale[i]));
@@ -405,7 +413,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
       expect(floor.scale).toEqual([1, 1, 1]);
       expect(floor.tileSize[0]).toBeCloseTo(1);
       expect(floor.tileSize[2]).toBeCloseTo(1);
-      expect(floor.tiles).toBe(10 * 6);
+      expect(floor.tiles).toBe((10 + count - 1 - z) * 6);
       if (z > 0) {
         const underside = Math.round((floor.y - DECK_PLATE_THICKNESS) * 10000) / 10000;
         expect(underside - after.floors[z - 1].y).toBeCloseTo(DECK_CLEAR_HEIGHT);
@@ -415,7 +423,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
     }
     expect(after.hullColors).not.toContain(0xe9e8da); // No solid replacement for built lower decks.
     expect(after.hullColors).not.toContain(0x9dc2bc); // No generated window strips.
-    expect((await saved(page))!.walls).toEqual(save.walls);
+    expect((await saved(page))!.walls).toEqual(save.walls.map(wall => ({ ...wall, x: wall.x + count - 1 })));
   }
   await page.screenshot({ path: 'test-results/full-layout-stacked-decks.png' });
   await page.keyboard.press('q');
@@ -453,7 +461,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
   await page.keyboard.press('v');
   await page.locator('#dock-tool-wall').click();
   await page.locator('[data-build-wall="glass"]').click();
-  const frontStart = project(page, 9.47, 2, 10, 6, 2), frontEnd = project(page, 9.47, 3, 10, 6, 2);
+  const frontStart = project(page, 9.47, 2, 12, 6, 2), frontEnd = project(page, 9.47, 3, 12, 6, 2);
   await page.mouse.click(frontStart.x, frontStart.y);
   await page.mouse.click(frontEnd.x, frontEnd.y);
   await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 2 && wall.style === 'glass').length).toBe(2);
@@ -471,13 +479,13 @@ test('deck additions keep the real lower layout and camera scale without forcing
   expect(await frontRailAt(0, true)).toBe(true);
   await page.locator('#dock-tool-wall').click();
   await page.locator('[data-build-wall="slanted_glass"]').click();
-  const slantedStart = project(page, 9.47, 0, 10, 6, 2), slantedEnd = project(page, 9.47, 5, 10, 6, 2);
+  const slantedStart = project(page, 9.47, 0, 12, 6, 2), slantedEnd = project(page, 9.47, 5, 12, 6, 2);
   await page.mouse.click(slantedStart.x, slantedStart.y);
   await page.mouse.click(slantedEnd.x, slantedEnd.y);
   await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 2 && wall.style === 'slanted_glass').length).toBe(6);
   await expect.poll(() => frontRailAt(0, true)).toBe(false);
   await page.keyboard.press('q');
-  const lowerStart = project(page, 9.47, 0, 10, 6, 1), lowerEnd = project(page, 9.47, 5, 10, 6, 1);
+  const lowerStart = project(page, 10.47, 0, 12, 6, 1), lowerEnd = project(page, 10.47, 5, 12, 6, 1);
   await page.mouse.click(lowerStart.x, lowerStart.y);
   await page.mouse.click(lowerEnd.x, lowerEnd.y);
   await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 1 && wall.style === 'slanted_glass').length).toBe(6);
@@ -500,7 +508,7 @@ test('boarding ramps align with the reserved cell and leave one rail opening in 
     });
   });
   const save = starterSave();
-  save.sim.deckCount = 3; // Lower bow growth must not move the reserved boarding cell.
+  save.sim.deckCount = 3; // Two new stern rows move the original boarding cell and its rail opening together.
   save.sim.vesselClassId = 'party_ferry';
   await seed(page, save);
   await page.goto('/');
@@ -535,7 +543,7 @@ test('boarding ramps align with the reserved cell and leave one rail opening in 
       await page.locator('#btn-return-now').click();
       await expect(page.locator('#btn-return-drydock')).toBeVisible();
     }
-    const data = await inspect(), x = 5 + data.offset;
+    const data = await inspect(), x = 7 + data.offset;
     expect(data.drydock).toBe(phase === 'drydock');
     const rebuild = (items: typeof data.rails) => items.map(({ positions, matrix }) => {
       const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
