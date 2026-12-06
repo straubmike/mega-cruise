@@ -119,7 +119,7 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
   fun: {
     title: 'Entertainment, Shows & Water Parks',
     sub: 'Build a Pool for swimming and place Pool Deck with sun loungers around it or anywhere else. Pools grow from 1 tile.',
-    ids: ['slots', 'show_lounge', 'swimming_pool', 'pool', 'waterslide'],
+    ids: ['slots', 'show_lounge', 'swimming_pool', 'pool', 'changing_room', 'waterslide'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',

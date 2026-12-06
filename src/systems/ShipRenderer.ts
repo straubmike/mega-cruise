@@ -129,7 +129,7 @@ export class ShipRenderer {
               horizontal ? thickness : 0.99, trim, cabinType ? 0.3 : 0);
           }
         }
-        const showFurniture = room.typeId !== 'hallway' && room.typeId !== 'waterslide' && (cabinType ? index === 0 : room.typeId === 'pool' || cell.rotation !== undefined || room.cells.length <= 2 || index % 2 === 0);
+        const showFurniture = room.typeId !== 'hallway' && room.typeId !== 'waterslide' && (cabinType ? index === 0 : room.typeId === 'pool' || room.typeId === 'changing_room' || cell.rotation !== undefined || room.cells.length <= 2 || index % 2 === 0);
         if (showFurniture) this.models.build(room.typeId, parent!, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0);
         if (cabinType && index > 0 && index <= 2) {
           this.models.buildCabinAnnex(cabinType, parent!, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0, index);
@@ -477,6 +477,7 @@ export class ShipRenderer {
         if (type === 'waterslide') this.models.buildWaterslide(furniture, placement.cells, placement.rotation,
           Boolean(parkPoolConnection({ ...placement, z: this.activeDeck }, layouts)));
         else if (type === 'swimming_pool') this.models.buildPool(furniture, placement.cells, connections);
+        else if (type === 'changing_room') placement.cells.forEach(c => this.models.build(type, furniture, c.x, c.y, c.rotation ?? placement.rotation));
         else if (cell) this.models.build(type, furniture, cell.x, cell.y, cell.rotation ?? placement.rotation);
         if (isCabinType(type)) placement.cells.slice(1, 3).forEach((annex, index) => {
           this.models.buildCabinAnnex(type, furniture,

@@ -58,7 +58,7 @@ export class WaterslideRides {
     for (const room of parks.values()) {
       const queued = [...this.visits.values()].filter(v => v.roomId === room.id && v.phase === 'queue').sort((a, b) => a.ticket - b.ticket);
       queued.forEach((visit, slot) => {
-        const target = parkPoint(room, [PARK_STAIRS.left + slot * 0.24, PARK_DECK_Y, -1.30]);
+        const target = parkPoint(room, [PARK_STAIRS.left + slot * 0.24, PARK_DECK_Y, -1.61]);
         const before = visit.position.clone();
         this.move(visit, target, dt * 1.1);
         visit.stepDistance = before.distanceTo(visit.position); visit.walking = visit.stepDistance > 1e-6;

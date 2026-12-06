@@ -6,7 +6,7 @@ import { RoomInstance, SimSnapshot } from '@/sim/types';
 import { ShipAgents } from '@/systems/ShipAgents';
 import { WaterslideModels } from '@/systems/WaterslideModels';
 import { WaterslideRides } from '@/systems/WaterslideRides';
-import { PARK_RIDER_RECLINE, PARK_SCALE, PARK_SLIDES, PARK_STAIRS, PARK_TUBE_WINDOWS, parkEntryCell, parkPathBlockers, parkPoint, parkSlideCurve } from '@/systems/WaterslideLayout';
+import { PARK_ENTRY, PARK_RIDER_RECLINE, PARK_SCALE, PARK_SLIDES, PARK_STAIRS, PARK_TUBE_WINDOWS, parkEntryCell, parkPathBlockers, parkPoint, parkSlideCurve } from '@/systems/WaterslideLayout';
 import { PeopleRenderer, personAppearance } from '@/systems/PeopleRenderer';
 import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 
@@ -45,7 +45,7 @@ test('all four real slide visits climb, ride, clear the tube mouth and walk back
     expect([...visibleOpen].sort()).toEqual([2, 3]);
     expect([...visibleRunouts].sort()).toEqual([0, 1, 2, 3]);
     expect(rides.completed.every(count => count === 2)).toBe(true);
-    for (let i = 0; i < 8; i++) expect(rides.get(i)!.position.distanceTo(parkPoint(room, [0.2, 0.08, -1.30]))).toBeLessThan(1e-8);
+    for (let i = 0; i < 8; i++) expect(rides.get(i)!.position.distanceTo(parkPoint(room, PARK_ENTRY))).toBeLessThan(1e-8);
   }
 });
 
@@ -95,7 +95,8 @@ test('live tube riders stay in every crowd batch and crew keep tower/runout post
       agents.update(0.05, snap, 1, 14, 9, path);
       const riders = agents.root.userData.waterslideRiders as { hidden: boolean; phase: string; lane: number; progress: number }[];
       const hidden = riders.filter(r => r.hidden).length;
-      wrongCrowdCount ||= heads().count !== 15 - hidden;
+      const changingHidden = (agents.root.userData.changingGuests as { hidden: boolean }[]).filter(c => c.hidden).length;
+      wrongCrowdCount ||= heads().count !== 15 - hidden - changingHidden;
       if (riders.some(r => r.phase === 'slide' && r.lane < 2 && !r.hidden &&
         PARK_TUBE_WINDOWS.some(([start, end]) => r.progress > start && r.progress < end))) viewingFrames++;
     }
@@ -113,7 +114,8 @@ test('live tube riders stay in every crowd batch and crew keep tower/runout post
     agents.update(0, snap, 0, 14, 9, path);
     expect(heads().count).toBe(0);
     agents.update(0, snap, 1, 14, 9, path);
-    expect(heads().count).toBe(15 - (agents.root.userData.waterslideRiders as { hidden: boolean }[]).filter(r => r.hidden).length);
+    expect(heads().count).toBe(15 - (agents.root.userData.waterslideRiders as { hidden: boolean }[]).filter(r => r.hidden).length
+      - (agents.root.userData.changingGuests as { hidden: boolean }[]).filter(r => r.hidden).length);
     agents.update(0, { ...snap, phase: 'drydock' }, 1, 14, 9, path);
     expect(agents.root.userData.waterslideRiders).toEqual([]);
     expect(heads().count).toBe(3);

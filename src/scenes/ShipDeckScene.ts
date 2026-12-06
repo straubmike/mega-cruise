@@ -253,8 +253,9 @@ export class ShipDeckScene {
     }
     this.lighting.update(dt, snap, this.shipOffsetX, this.shipOffsetZ);
     const blocked = parkPathBlockers(snap.rooms);
+    const dressedBlocked = parkPathBlockers(snap.rooms, true);
     this.agents.update(dt, snap, this.deckManager.getActiveDeck(), this.deckManager.getWidth(), this.deckManager.getHeight(),
-      (sx, sy, tx, ty, z) => this.deckManager.findTilePath(sx, sy, tx, ty, z, blocked.get(z)));
+      (sx, sy, tx, ty, z, swimwear) => this.deckManager.findTilePath(sx, sy, tx, ty, z, (swimwear ? blocked : dressedBlocked).get(z)));
     this.ocean.update(dt, snap, this.deckManager.getWidth(0), this.deckManager.getHeight());
     this.roomRedrawAccum += dt;
     if (this.roomRedrawAccum >= 0.25) {

@@ -6,7 +6,8 @@ export type ParkPoint = [number, number, number];
 export const PARK_SCALE = 1.45;
 export const PARK_DECK_Y = 0.08;
 export const PARK_STAIRS = { left: -1.44, right: -1.10, front: -0.40, back: -1.12, leftWalk: -1.69, rightWalk: -0.86 };
-export const PARK_ENTRY: ParkPoint = [0.2, PARK_DECK_Y, -1.30];
+export const PARK_ENTRY: ParkPoint = [0.2, PARK_DECK_Y, -1.61];
+export const PARK_CHANGING_ROOMS = [{ x: -0.45, z: -1.37 }, { x: 0.075, z: -1.37 }] as const;
 /** Two clear acrylic spans along each enclosed slide, measured by path distance. */
 export const PARK_TUBE_WINDOWS: readonly (readonly [number, number])[] = [[0.22, 0.34], [0.58, 0.70]];
 export const PARK_RIDER_RECLINE = 0.9;
@@ -88,21 +89,21 @@ export function parkEntryCell(room: Pick<RoomInstance, 'cells' | 'rotation'>): {
   return { x: Math.round(p.x), y: Math.round(p.z) };
 }
 
-export function parkPathBlockers(rooms: readonly RoomInstance[]): Map<number, Set<string>> {
+export function parkPathBlockers(rooms: readonly RoomInstance[], includePools = false): Map<number, Set<string>> {
   const blocked = new Map<number, Set<string>>();
   for (const room of rooms) {
-    if (room.typeId !== 'waterslide') continue;
+    if (room.typeId !== 'waterslide' && !(includePools && room.typeId === 'swimming_pool')) continue;
     let cells = blocked.get(room.z);
     if (!cells) blocked.set(room.z, cells = new Set());
-    const gate = parkEntryCell(room);
-    for (const cell of room.cells) if (cell.x !== gate.x || cell.y !== gate.y) cells.add(`${cell.x},${cell.y}`);
+    const gate = room.typeId === 'waterslide' ? parkEntryCell(room) : null;
+    for (const cell of room.cells) if (!gate || cell.x !== gate.x || cell.y !== gate.y) cells.add(`${cell.x},${cell.y}`);
   }
   return blocked;
 }
 
 export function parkStairRoute(index: number): ParkPoint[] {
   const slide = PARK_SLIDES[index], s = PARK_STAIRS;
-  const route: ParkPoint[] = [[s.left, PARK_DECK_Y, -1.30]];
+  const route: ParkPoint[] = [[s.left, PARK_DECK_Y, -1.61], [s.left, PARK_DECK_Y, -1.30]];
   for (let flight = 0; flight < slide.flights; flight++) {
     const reverse = flight % 2 === 1, x = reverse ? s.right : s.left;
     for (let step = 0; step < 6; step++) {
@@ -127,12 +128,12 @@ export function parkExitRoute(index: number, connected = false): ParkPoint[] {
   const slide = PARK_SLIDES[index], x = parkRunoutStop(index, connected), z = slide.exitZ;
   if (connected && index < 3) return [[x, 0.02, z], [x, 0.02, 1.43],
     [3 / PARK_SCALE + 0.12, 0.14, 1.43], [1.96, PARK_DECK_Y, 1.43],
-    [1.96, PARK_DECK_Y, 1.30], [-1.96, PARK_DECK_Y, 1.30], [-1.96, PARK_DECK_Y, -1.30], PARK_ENTRY];
+    [1.96, PARK_DECK_Y, 1.30], [-1.96, PARK_DECK_Y, 1.30], [-1.96, PARK_DECK_Y, -1.61], PARK_ENTRY];
   const direction = index === 2 ? -1 : 1;
   const route: ParkPoint[] = [[x, 0.12, z], [x, 0.28, z + direction * 0.15], [x, PARK_DECK_Y, z + direction * 0.29]];
   if (index !== 3) route.push([1.96, PARK_DECK_Y, z + direction * 0.29], [1.96, PARK_DECK_Y, 1.30]);
   else route.push([x, PARK_DECK_Y, 1.30]);
-  route.push([-1.96, PARK_DECK_Y, 1.30], [-1.96, PARK_DECK_Y, -1.30], PARK_ENTRY);
+  route.push([-1.96, PARK_DECK_Y, 1.30], [-1.96, PARK_DECK_Y, -1.61], PARK_ENTRY);
   return route;
 }
 

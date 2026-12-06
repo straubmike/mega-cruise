@@ -25,6 +25,7 @@ export type RoomTypeId =
   | 'deluxe_cabin'
   | 'pool'
   | 'swimming_pool'
+  | 'changing_room'
   | 'waterslide'
   | 'show_lounge'
   | 'theater'

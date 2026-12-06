@@ -13,6 +13,7 @@ export interface PersonAppearance {
   hairstyle: number;
   outfit: number;
   glasses: boolean;
+  swimwear?: boolean;
 }
 
 export interface PersonPose { elevation: number; seated?: number; pitch?: number }
@@ -124,8 +125,10 @@ export class PeopleRenderer {
     yaw: number, phase: number, stride: number, time: number, pose?: PersonPose): void {
     this.reservePerson();
     const uniform = role ? UNIFORMS[role] : null;
-    const shirt = uniform?.shirt ?? a.shirt, trousers = uniform?.trousers ?? a.trousers;
-    const shorts = !role && a.outfit === 1;
+    const swimming = !role && a.swimwear === true, onePiece = swimming && a.outfit % 2 === 0;
+    const shirt = swimming && !onePiece ? a.skin : uniform?.shirt ?? a.shirt;
+    const trousers = swimming ? a.shirt : uniform?.trousers ?? a.trousers;
+    const shorts = !role && (swimming || a.outfit === 1);
     const swing = Math.sin(phase) * stride;
     const seated = pose?.seated ?? 0;
     const bob = (1 - Math.cos(phase * 2)) * 0.0025 * stride * (1 - seated) - seated * 0.14;
@@ -143,7 +146,7 @@ export class PeopleRenderer {
     for (const side of [-1, 1]) {
       this.part('forms', side * 0.062, 0.472 + bob, 0.002, 0.024, 0.038, 0.026, a.skin);
       this.part('details', side * 0.021, 0.391 + bob, 0.035, 0.032, 0.025, 0.022,
-        role || a.outfit === 2 ? IVORY : shirt, 0, side * -0.35);
+        swimming ? a.skin : role || a.outfit === 2 ? IVORY : shirt, 0, side * -0.35);
       this.part('forms', side * 0.023, 0.486 + bob, 0.060, 0.012, 0.015, 0.007, INK);
       this.part('details', side * 0.023, 0.499 + bob, 0.057, 0.022, 0.006, 0.009, a.hair);
     }
@@ -165,7 +168,7 @@ export class PeopleRenderer {
     for (const side of [-1, 1]) {
       const hip = swing * side * 0.38 * (1 - seated) - 1.35 * seated;
       this.pivot(side * 0.042, 0.212 + bob, 0, hip);
-      this.part('limbs', 0, -0.046, 0, 0.063, 0.118, 0.068, trousers);
+      this.part('limbs', 0, -0.046, 0, 0.063, 0.118, 0.068, onePiece ? a.skin : trousers);
       // Flex only the trailing knee, keeping the planted leg close to the deck.
       const knee = Math.max(0, swing * side) * 0.52 * (1 - seated) + 0.15 * seated;
       this.local.position.set(0, -0.098, 0);
@@ -174,11 +177,14 @@ export class PeopleRenderer {
       this.local.updateMatrix();
       this.joint.multiply(this.local.matrix);
       this.part('limbs', 0, -0.039, 0, 0.052, 0.095, 0.057, shorts ? a.skin : trousers);
-      this.part('details', 0, -0.087, 0.016, 0.062, 0.04, 0.107, role ? INK : a.shoes);
-      this.part('details', 0, -0.101, 0.02, 0.064, 0.01, 0.109, role ? 0x44484a : IVORY);
+      if (swimming) this.part('details', 0, -0.088, 0.012, 0.055, 0.027, 0.08, a.skin);
+      else {
+        this.part('details', 0, -0.087, 0.016, 0.062, 0.04, 0.107, role ? INK : a.shoes);
+        this.part('details', 0, -0.101, 0.02, 0.064, 0.01, 0.109, role ? 0x44484a : IVORY);
+      }
 
       this.pivot(side * 0.09, 0.366 + bob, 0, -hip * 0.8 * (1 - seated) - seated * 0.55, side * -0.09);
-      this.part('limbs', 0, -0.027, 0, 0.054, 0.076, 0.06, shirt);
+      this.part('limbs', 0, -0.027, 0, 0.054, 0.076, 0.06, swimming ? a.skin : shirt);
       this.part('limbs', 0, -0.062, 0, 0.037, 0.058, 0.04, a.skin);
       this.local.position.set(0, -0.079, 0);
       this.local.rotation.set(-0.13 - Math.max(0, swing * side) * 0.22, 0, 0);
@@ -191,13 +197,13 @@ export class PeopleRenderer {
     this.joint.copy(this.base);
 
     if (uniform && role) this.uniform(role, uniform.trim, bob);
-    else if (a.outfit === 0) {
+    else if (!swimming && a.outfit === 0) {
       // Breton stripes read clearly from the management camera.
       for (const y of [0.272, 0.301, 0.33]) this.part('details', 0, y + bob, 0.05, 0.146, 0.01, 0.012, IVORY);
-    } else if (a.outfit === 2) {
+    } else if (!swimming && a.outfit === 2) {
       this.part('details', 0, 0.318 + bob, 0.055, 0.011, 0.125, 0.012, IVORY);
       this.part('details', -0.044, 0.332 + bob, 0.055, 0.031, 0.028, 0.012, IVORY);
-    } else if (a.outfit === 3) {
+    } else if (!swimming && a.outfit === 3) {
       this.part('details', 0, 0.335 + bob, 0.055, 0.055, 0.047, 0.012, IVORY);
       this.part('details', 0, 0.335 + bob, 0.064, 0.028, 0.025, 0.006, a.shirt);
     }

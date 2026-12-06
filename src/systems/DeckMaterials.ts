@@ -12,6 +12,7 @@ const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   slots: ['#564363', '#6d5477'], blackjack: ['#325f55', '#3b7365'],
   pool: ['#3da5b1', '#6cc8ce'], show_lounge: ['#6f3b87', '#9c5bb2'],
   swimming_pool: ['#22b8d2', '#8bdfeb'],
+  changing_room: ['#e3dbca', '#c4d7d0'],
   waterslide: ['#e5d6b4', '#b6c8bd'],
   theater: ['#743d57', '#8b5268'], brig: ['#83908e', '#9ca7a1'],
   hallway: ['#7d8a99', '#a8b8c4'],

@@ -400,7 +400,8 @@ test('sailing passengers use the working park and crew hold their tower and runo
   const park = structuredClone(sim.getRoomAt(1, 1, 1)!);
   const room = (id: string, typeId: RoomInstance['typeId'], x: number, y: number, width = 1, height = 1): RoomInstance =>
     ({ id, code: id, typeId, x, y, z: 0, cells: cells(x, y, width, height), cleanliness: 100, broken: false });
-  const rooms: RoomInstance[] = [park,
+  const pool = { ...room('pool', 'swimming_pool', 1, 7, 5, 2), z: 1 };
+  const rooms: RoomInstance[] = [park, pool,
     ...Array.from({ length: 12 }, (_, i) => room(`cabin-${i}`, 'bunk', i % 4 * 2, 1 + Math.floor(i / 4) * 2)),
     room('crew-bunks', 'staff_cabin', 0, 7, 4, 2), room('food', 'snack', 8, 2, 2, 2), room('toilets', 'toilet', 11, 2, 2, 2)];
   for (const z of [0, 1]) {
@@ -409,8 +410,10 @@ test('sailing passengers use the working park and crew hold their tower and runo
     rooms.push({ id: `hall-${z}`, code: `Hall ${z}`, typeId: 'hallway', x: hallCells[0].x, y: hallCells[0].y, z, cells: hallCells, cleanliness: 100, broken: false });
   }
   sim.importSaveData({ ...sim.exportSaveData(), rooms, voyageNumber: 10, selectedCruiseLength: 'perpetual',
-    staff: Array.from({ length: 3 }, (_, i) => ({ id: `attendant-${i}`, name: `Park Attendant ${i + 1}`, role: 'entertainer', wagePerLeg: 250,
-      assignedRoomId: park.id, assignedRoomIds: [park.id], activeRoomId: park.id, tipsEarned: 0 })) });
+    staff: [...Array.from({ length: 3 }, (_, i) => ({ id: `attendant-${i}`, name: `Park Attendant ${i + 1}`, role: 'entertainer' as const, wagePerLeg: 250,
+      assignedRoomId: park.id, assignedRoomIds: [park.id], activeRoomId: park.id, tipsEarned: 0 })),
+      { id: 'pool-worker', name: 'Pool Cleaner', role: 'janitor', wagePerLeg: 120, assignedRoomId: pool.id,
+        assignedRoomIds: [pool.id], activeRoomId: pool.id, tipsEarned: 0 }] });
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -425,7 +428,10 @@ test('sailing passengers use the working park and crew hold their tower and runo
   await page.locator('#dock-deck-up').click();
   const read = () => page.evaluate(() => {
     const root = (window as ProbeWindow).__parkProbe!.scene.getObjectByName('ship-agents')!;
-    return { riders: root.userData.waterslideRiders as { phase: string; lane: number; hidden: boolean; progress: number; position: number[] }[],
+    return { riders: root.userData.waterslideRiders as { id: number; phase: string; lane: number; hidden: boolean; progress: number; position: number[] }[],
+      outfits: root.userData.passengerOutfits as { id: number; z: number; swimwear: boolean; position: number[] }[],
+      changing: root.userData.changingGuests as { phase: string; hidden: boolean; swimwear: boolean }[],
+      workers: root.userData.workerPositions as { z: number; position: number[] }[],
       completed: root.userData.waterslideCompleted as number[], crew: root.userData.waterslideCrew as { position: number[] }[] };
   });
   await expect.poll(async () => (await read()).crew.length).toBe(3);
@@ -437,12 +443,21 @@ test('sailing passengers use the working park and crew hold their tower and runo
   await page.locator('#btn-speed-2').click();
   const seen = new Set<string>();
   let capturedViewingSection = false;
+  let sawPrivateChange = false, sawSwimwearInPool = false;
   await expect.poll(async () => {
     const choice = page.locator('[data-choice-id]:enabled').first();
     if (await choice.isVisible()) await choice.click();
     const state = await read();
+    sawPrivateChange ||= state.changing.some(c => c.phase === 'changing' && c.hidden);
+    for (const guest of state.outfits) if (guest.z === 1 && pool.cells.some(c =>
+      c.x === Math.round(guest.position[0]) && c.y === Math.round(guest.position[1]))) {
+      expect(guest.swimwear).toBe(true); sawSwimwearInPool = true;
+    }
+    for (const worker of state.workers) if (worker.z === 1) expect(pool.cells.some(c =>
+      c.x === Math.round(worker.position[0]) && c.y === Math.round(worker.position[1]))).toBe(false);
     for (const rider of state.riders) {
       seen.add(rider.phase);
+      expect(state.outfits.find(p => p.id === rider.id)!.swimwear).toBe(true);
       if (rider.phase === 'slide') expect(rider.hidden).toBe(false);
     }
     if (!capturedViewingSection) {
@@ -464,10 +479,12 @@ test('sailing passengers use the working park and crew hold their tower and runo
       }
     }
     return state.completed.every(count => count > 0);
-  }, { timeout: 85_000, intervals: [200, 300, 400] }).toBe(true);
+  }, { timeout: 110_000, intervals: [200, 300, 400] }).toBe(true);
   expect(seen.has('stairs')).toBe(true);
   expect(seen.has('slide')).toBe(true);
   expect(capturedViewingSection).toBe(true);
+  expect(sawPrivateChange).toBe(true);
+  expect(sawSwimwearInPool).toBe(true);
   expect((await read()).crew).toEqual(posts);
   await page.locator('#btn-speed-0').click();
   await page.waitForTimeout(250);

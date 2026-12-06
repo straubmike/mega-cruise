@@ -5,6 +5,7 @@ import { WaterslideWater } from '@/systems/WaterslideWater';
 import { WaterslideFinish, WaterslideMaterials } from '@/systems/WaterslideMaterials';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PARK_SCALE, PARK_SLIDES, PARK_STAIRS, PARK_TUBE_WINDOWS, parkRunoutEnd, parkSlideCurve, parkTransform } from '@/systems/WaterslideLayout';
+import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
 
 type Point = [number, number, number];
 interface FlumeMouth {
@@ -81,6 +82,7 @@ export class WaterslideModels {
       box(0, 0.084, z, 3.55, 0.012, 0.065, 0x7faaa7);
       for (let x = -1.65; x <= 1.65; x += 0.15) box(x, 0.092, z, 0.015, 0.008, 0.06, 0x426f71, 'steel');
     }
+    new ChangingRoomModels(a).buildPark(parent);
     const stairs = PARK_STAIRS, towerLeft = -1.80, towerRight = -0.75;
     for (const x of [towerLeft, towerRight]) for (const z of [-1.20, -0.28]) post(x, z, 2.53);
     for (let level = 0; level < 5; level++) {

@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 
 export type WaterslideFinish = 'fiberglass' | 'powdercoat' | 'steel' | 'deck' | 'rubber';
-const SIGNS = ['AQUA LOOP', 'SLIDE 01', 'SLIDE 02', 'SLIDE 03', 'SLIDE 04', 'PUMP / FILTER', 'WALK SAFELY', 'SHOWER FIRST'];
+const SIGNS = ['AQUA LOOP', 'SLIDE 01', 'SLIDE 02', 'SLIDE 03', 'SLIDE 04', 'PUMP / FILTER', 'WALK SAFELY', 'SHOWER FIRST',
+  'CHANGING 1', 'CHANGING 2', 'CHANGING'];
+const SIGN_ROWS = Math.ceil(SIGNS.length / 2);
 
 /** Shared maritime PBR finishes; only color maps use sRGB. */
 export class WaterslideMaterials {
@@ -60,7 +62,7 @@ export class WaterslideMaterials {
     }));
     const geometry = this.a.geometry(`waterslide/sign/${index}`, () => {
       const shape = new THREE.PlaneGeometry(1, 1), uv = shape.getAttribute('uv');
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, (index % 2 + uv.getX(i)) / 2, (3 - Math.floor(index / 2) + uv.getY(i)) / 4);
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (index % 2 + uv.getX(i)) / 2, (SIGN_ROWS - 1 - Math.floor(index / 2) + uv.getY(i)) / SIGN_ROWS);
       return shape;
     });
     const mesh = new THREE.Mesh(geometry, material);
@@ -112,7 +114,7 @@ export class WaterslideMaterials {
     // Geometry tests also run in Node; the browser draws the full-resolution type atlas.
     if (typeof document === 'undefined') return this.a.dataTexture(new Uint8Array([255, 255, 255, 255]), 1, true);
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 512;
+    canvas.width = 512; canvas.height = SIGN_ROWS * 128;
     const ctx = canvas.getContext('2d')!;
     SIGNS.forEach((label, index) => {
       const x = index % 2 * 256, y = Math.floor(index / 2) * 128;

@@ -6,6 +6,7 @@ import { CabinType } from '@/systems/CabinMaterials';
 import { WaterslideModels } from '@/systems/WaterslideModels';
 import { PoolModels } from '@/systems/PoolModels';
 import { ParkPoolConnection } from '@/systems/WaterslideLayout';
+import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
 
 /** Small, fully modeled room furnishings. Every room upgrade has its own silhouette. */
 export class RoomModels {
@@ -164,6 +165,9 @@ export class RoomModels {
       case 'swimming_pool':
         this.pools.buildZone(g, [{ x: 0, y: 0 }]);
         break;
+      case 'changing_room':
+        new ChangingRoomModels(a).build(g);
+        return;
       case 'pool':
         for (const px of [-0.27, 0.27]) {
           const lounger = new THREE.Group();
