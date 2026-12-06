@@ -56,7 +56,7 @@ export class CameraController {
     canvas.addEventListener('lostpointercapture', release, options);
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
-      this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * Math.exp(-event.deltaY * 0.001), 0.4, 3.5);
+      this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * Math.exp(-event.deltaY * 0.001), 0.4, 12);
       this.camera.updateProjectionMatrix();
       this.sync();
     }, { ...options, passive: false });

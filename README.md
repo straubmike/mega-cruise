@@ -7,6 +7,7 @@
 - Own multiple ships: Purchase button in Ship Upgrades to keep your current boats, or trade in the active boat as before. Each purchase fills a separate drydock berth and adds another empty berth. The boat selector at the bottom of Ship Progress activates one boat and moves the camera to it. Switch in drydock; only the active boat operates. Each boat retains its rooms, crew, hull upgrades, walls, doors, and stairs across switching and save/reload.
 
 - Curved 3D hull, stacked deck cutaways, furnished rooms, real shadows, animated ocean and dock, and instanced walking passengers and crew.
+- Detailed miniature people with shaped clothing, faces, varied hair and skin tones, passenger outfits, role-specific crew uniforms, and jointed walking animation. The whole crowd shares five instanced batches.
 - Deep teal ocean driven by three independent 256² GPU FFT wave bands, with filtered displacement, sky and ship reflections, and depth-based refraction and absorption. Direct sun/moon glare is disabled. Sailing generates local hull waves, a persistent drifting foam and aeration field, and small bow/stern spray; the wake continues dissipating after engines stop. Repair basins remain drained.
 - Red antifouling lower hull below the waterline, with rounded bilges, a closed keel and a raked bow stem. Drydock keel blocks and bilge stands meet the shaped underwater body.
 - Modeled Pier 9 drydock: two extended repair basins, continuous port land, a central quay, and one outside sea gate per berth. The former inner gates and flooded lock chambers are removed, adding their length to the drained repair floors. Sailing restores the ocean; arrivals use the mooring pier.
@@ -76,6 +77,7 @@ The browser suite covers construction, walls and doors, cancellation, save/reloa
 - `src/systems/EnvironmentLighting.ts`: drydock evening light and sailing daylight.
 - `src/systems/RoomModels.ts`: models for all 15 room types.
 - `src/systems/ShipAgents.ts`: wall-aware walking passengers and assigned crew, rendered with instancing.
+- `src/systems/PeopleRenderer.ts`: shared character geometry, stable appearance variation, uniforms, and articulated poses.
 - `src/systems/OceanRenderer.ts`: water integration, harbor pier, boarding gangway, and context recovery.
 - `src/systems/OceanSimulation.ts` and `OceanSurface.ts`: GPU FFT wave bands, filtered geometry, and water shading. FFT attribution is in `THIRD_PARTY_NOTICES.md`.
 - `src/systems/OceanWake.ts` and `OceanSpray.ts`: fixed-step hull waves, transported foam/aeration history, and droplets.
