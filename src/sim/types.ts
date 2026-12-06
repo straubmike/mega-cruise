@@ -24,6 +24,9 @@ export type RoomTypeId =
   | 'medbay'
   | 'deluxe_cabin'
   | 'pool'
+  | 'swimming_pool'
+  | 'changing_room'
+  | 'waterslide'
   | 'show_lounge'
   | 'theater'
   | 'brig'
@@ -258,6 +261,12 @@ export interface RoomDef {
   servePerCell: number;
   /** Minimum cells recommended/required for full room comfort/rating. */
   minCells: number;
+  /** Outdoor attractions need open sky above the highest deck. */
+  topDeckOnly?: boolean;
+  /** Required clear rectangular footprint for a complete attraction. */
+  minFootprint?: { width: number; height: number };
+  /** A complete attraction with a fixed footprint; quarter turns swap its axes. */
+  fixedFootprint?: { width: number; height: number };
   /** Per-second base need relief during sailing. */
   hungerRelief: number;
   boredomRelief: number;

@@ -759,12 +759,12 @@ export const EVENT_CATALOG: EventDef[] = [
   },
   {
     id: 'rogue_wave_pool',
-    title: 'Rogue Wave Sloshes the Lido Pool!',
-    badge: 'LIDO POOL',
+    title: 'Rogue Wave Sloshes the Pool!',
+    badge: 'POOL',
     severity: 'crisis',
-    triggerSource: 'Lido Pool Deck',
+    triggerSource: 'Pool',
     body: 'A sneaky 18-foot swell rolled the ship 12 degrees. Three thousand gallons of chlorinated pool water just cascaded down the stairwell like Niagara Falls!',
-    requirements: { requiredRooms: ['pool'] },
+    requirements: { requiredRooms: ['swimming_pool'] },
     weight: 14,
     choices: [
       {
