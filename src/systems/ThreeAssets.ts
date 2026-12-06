@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { deckColumnOffsetX } from '@/sim/DeckLayout';
 
 export const DECK_CLEAR_HEIGHT = 0.7;
 export const DECK_PLATE_THICKNESS = 0.14;
 export const DECK_HEIGHT = DECK_CLEAR_HEIGHT + DECK_PLATE_THICKNESS;
 export const SLANTED_WINDOW_RAKE = (DECK_CLEAR_HEIGHT - 0.04) / 1.27;
-// Lower levels gain stern terraces while the front keeps its original slanted stepping.
-export const deckOffsetX = (deck: number): number => deckColumnOffsetX(deck) - deck * SLANTED_WINDOW_RAKE;
+// Shared widths: step each upper deck back to meet the lower slanted window tops.
+export const deckOffsetX = (deck: number): number => -deck * SLANTED_WINDOW_RAKE;
 export const deckElevation = (deck: number): number => 0.9 + deck * DECK_HEIGHT;
 
 /** Geometry and materials shared across a complete ship. */

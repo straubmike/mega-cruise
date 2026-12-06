@@ -188,7 +188,7 @@ export class ShipRenderer {
     const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x8e7658, transparent: true, opacity: 0.27 }));
     lines.userData.ownedGeometry = lines.userData.ownedMaterial = true;
     floor.add(lines);
-    const gangway = deck.getGangwayCell(z);
+    const gangway = deck.getGangwayCell();
     // #24: orange drydock-only gangway marker on D0 (separate group, toggled by phase).
     if (z === 0 && deck.getActiveDeck() === 0) {
       this.cell(this.gangway, gangway.x, gangway.y, 0xff8c24, 0.65, 0.08).renderOrder = 6;

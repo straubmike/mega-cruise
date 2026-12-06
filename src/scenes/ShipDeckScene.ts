@@ -4,7 +4,6 @@ import { DeckManager, GridRect, SavedWallSegment, StairMode, WallEdge, WallStyle
 import { isCrewCabinTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { savedSternBalconyRows, STERN_BALCONY_ROWS } from '@/sim/DeckLayout';
 import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
@@ -499,19 +498,18 @@ export class ShipDeckScene {
       const w = Number(parsed.sim.hullWidth ?? STARTING_FOOTPRINT.width);
       const h = Number(parsed.sim.hullHeight ?? STARTING_FOOTPRINT.height);
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
-      const previousSternRows = savedSternBalconyRows(parsed.sim);
-      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1, previousSternRows);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1);
       this.sim.importSaveData(parsed.sim);
+      // Leviathan (and similar) saves may remap hullWidth; grow the shared footprint and berthed layouts.
       const restoredWidth = this.sim.getSnapshot().hullWidth;
       if (restoredWidth !== w) this.deckManager.resizeFootprint(restoredWidth, h);
-      // Apply the same stern-row conversion to each berthed ship's partitions and access cells.
       const savedShips = Array.isArray(parsed.sim.inactiveShips) ? parsed.sim.inactiveShips as OwnedShip[] : [];
       for (const ship of this.sim.getOwnedShips()) {
         const previous = savedShips.find(saved => saved?.id === ship.id);
         const layout = this.shipLayouts.get(ship.id);
-        if (!previous || !layout || previousSternRows === STERN_BALCONY_ROWS && previous.hullWidth === ship.hullWidth) continue;
+        if (!previous || !layout || previous.hullWidth === ship.hullWidth) continue;
         const deck = new DeckManager(previous.hullWidth, ship.hullHeight, ship.deckCount);
-        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false, previousSternRows);
+        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false);
         deck.resizeFootprint(ship.hullWidth, ship.hullHeight);
         layout.walls = deck.exportAllWalls();
         layout.doors = deck.exportAllDoors();
